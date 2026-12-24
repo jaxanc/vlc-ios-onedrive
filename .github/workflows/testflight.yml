@@ -1,0 +1,73 @@
+name: TestFlight
+
+# Needs these repository secrets: APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY, the
+# contents of the .p8 file of an App Store Connect API key with the Admin role.
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+
+jobs:
+  testflight:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+    steps:
+      - name: Check secrets
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          KEY: ${{ secrets.ASC_KEY }}
+        run: |
+          for name in TEAM KEY_ID ISSUER_ID KEY; do
+            [ -n "${!name}" ] || { echo "::error::The secret for $name is missing"; exit 1; }
+          done
+      - uses: actions/checkout@v4
+      - run: xcodebuild -version
+      - name: Install pods
+        run: pod install
+      - name: Resolve Swift packages
+        run: >
+          xcodebuild -resolvePackageDependencies -workspace VLC.xcworkspace
+          -scheme VLC-iOS-no-watch -clonedSourcePackagesDirPath SourcePackages
+      - name: Build for iPhone
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: Buildsystem/CI/archive.sh "$TEAM" ${{ github.run_number }}
+      - name: Upload to TestFlight
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          KEY: ${{ secrets.ASC_KEY }}
+        run: |
+          KEY_PATH="$RUNNER_TEMP/asc.p8"
+          trap 'rm -f "$KEY_PATH"' EXIT
+          (umask 077; printf '%s\n' "$KEY" > "$KEY_PATH")
+          plutil -create xml1 build/export.plist
+          plutil -insert method -string app-store-connect build/export.plist
+          plutil -insert destination -string upload build/export.plist
+          plutil -insert signingStyle -string automatic build/export.plist
+          plutil -insert teamID -string "$TEAM" build/export.plist
+          plutil -insert manageAppVersionAndBuildNumber -bool NO build/export.plist
+          plutil -insert testFlightInternalTestingOnly -bool YES build/export.plist
+          xcodebuild -exportArchive -archivePath build/VLC.xcarchive -exportPath build/export \
+            -exportOptionsPlist build/export.plist -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID"
+      - name: Show errors
+        if: failure()
+        run: test -f build/archive.log && grep -nE "error:|BUILD FAILED|ARCHIVE FAILED|Undefined symbol" -A3 build/archive.log | head -150; tail -40 build/archive.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build/archive.log
+          if-no-files-found: ignore
