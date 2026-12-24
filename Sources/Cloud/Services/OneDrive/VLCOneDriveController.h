@@ -16,6 +16,16 @@
 
 @class ODItem;
 
+/// The media found in a OneDrive folder and all of its subfolders.
+@interface VLCOneDriveFolderScan : NSObject
+
+/// Files which are neither on the device nor waiting to be downloaded.
+@property (nonatomic, readonly) NSUInteger numberOfNewFiles;
+@property (nonatomic, readonly) int64_t sizeOfNewFiles;
+@property (nonatomic, readonly) NSUInteger numberOfExistingFiles;
+
+@end
+
 @interface VLCOneDriveController : VLCCloudStorageController
 
 @property (readonly) BOOL activeSession;
@@ -29,7 +39,15 @@
 - (void)loginWithViewController:(UIViewController*)presentingViewController;
 
 - (void)startDownloadingODItem:(ODItem *)item;
-- (void)downloadFolderFiles:(ODItem *)folder;
+
+/// Looks for media in the folder and all of its subfolders. The completion handler is called on
+/// the main thread, unless the returned progress was cancelled before.
+- (NSProgress *)scanFolder:(ODItem *)folder
+         completionHandler:(void (^)(VLCOneDriveFolderScan *scan, NSError *error))completionHandler;
+/// Downloads the new files of the scan, recreating the OneDrive folder structure on the device.
+- (void)downloadFilesOfScan:(VLCOneDriveFolderScan *)scan;
+/// The free space left on the device once all the waiting downloads are done.
+- (int64_t)availableCapacity;
 
 - (NSString *)configureSubtitleWithFileName:(NSString *)fileName folderItems:(NSArray *)folderItems;
 

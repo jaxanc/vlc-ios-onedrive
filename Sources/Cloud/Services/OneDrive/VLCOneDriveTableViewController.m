@@ -234,6 +234,11 @@
     NSIndexPath *indexPath = [self.tableView indexPathForCell:cell];
     ODItem *selectedItem = _oneDriveController.currentListFiles[indexPath.row];
 
+    if (selectedItem.folder) {
+        [self scanFolder:selectedItem];
+        return;
+    }
+
     UIAlertController *alertController = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"DROPBOX_DOWNLOAD", nil)
                                                                              message:[NSString stringWithFormat:NSLocalizedString(@"DROPBOX_DL_LONG", nil),
                                                                                       selectedItem.name,
@@ -243,11 +248,7 @@
     UIAlertAction *downloadAction = [UIAlertAction actionWithTitle:NSLocalizedString(@"BUTTON_DOWNLOAD", nil)
                                                              style:UIAlertActionStyleDefault
                                                            handler:^(UIAlertAction *alertAction){
-        if (selectedItem.folder) {
-            [self->_oneDriveController downloadFolderFiles:selectedItem];
-        } else {
-            [self->_oneDriveController startDownloadingODItem:selectedItem];
-        }
+        [self->_oneDriveController startDownloadingODItem:selectedItem];
     }];
     UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:NSLocalizedString(@"BUTTON_CANCEL", nil)
                                                            style:UIAlertActionStyleCancel
@@ -257,6 +258,99 @@
     [alertController addAction:downloadAction];
     [alertController addAction:cancelAction];
     [self presentViewController:alertController animated:YES completion:nil];
+}
+
+#pragma mark - folder download
+
+- (void)scanFolder:(ODItem *)folder
+{
+    __block NSProgress *progress;
+    NSString *message = [NSString stringWithFormat:NSLocalizedString(@"ONEDRIVE_FOLDER_SCANNING", nil), folder.name];
+    UIAlertController *scanAlert = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"ONEDRIVE_DOWNLOAD_FOLDER", nil)
+                                                                       message:message
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+    [scanAlert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"BUTTON_CANCEL", nil)
+                                                  style:UIAlertActionStyleCancel
+                                                handler:^(UIAlertAction *action) {
+        [progress cancel];
+    }]];
+
+    [self presentViewController:scanAlert animated:YES completion:^{
+        progress = [self->_oneDriveController scanFolder:folder
+                                       completionHandler:^(VLCOneDriveFolderScan *scan, NSError *error) {
+            // Dismissed by the cancel button just before the scan ended
+            if (scanAlert.presentingViewController == nil || scanAlert.isBeingDismissed)
+                return;
+
+            [scanAlert dismissViewControllerAnimated:YES completion:^{
+                if (error) {
+                    [self showFolderAlertWithMessage:error.localizedDescription scan:nil];
+                } else {
+                    [self confirmDownloadOfFolder:folder scan:scan];
+                }
+            }];
+        }];
+    }];
+}
+
+- (void)confirmDownloadOfFolder:(ODItem *)folder scan:(VLCOneDriveFolderScan *)scan
+{
+    NSMutableArray<NSString *> *lines = [[NSMutableArray alloc] init];
+
+    if (scan.numberOfNewFiles == 0) {
+        [lines addObject:[NSString stringWithFormat:NSLocalizedString(@"ONEDRIVE_FOLDER_NOTHING_TO_DOWNLOAD", nil), folder.name]];
+    } else {
+        [lines addObject:[NSString stringWithFormat:NSLocalizedString(@"ONEDRIVE_FOLDER_SUMMARY", nil),
+                          folder.name,
+                          [self stringForNumberOfFiles:scan.numberOfNewFiles],
+                          [self stringForSize:scan.sizeOfNewFiles]]];
+    }
+
+    if (scan.numberOfExistingFiles > 0) {
+        [lines addObject:[NSString stringWithFormat:NSLocalizedString(@"ONEDRIVE_FOLDER_ALREADY_DOWNLOADED", nil),
+                          [self stringForNumberOfFiles:scan.numberOfExistingFiles]]];
+    }
+
+    int64_t availableCapacity = [_oneDriveController availableCapacity];
+    if (scan.sizeOfNewFiles > availableCapacity) {
+        [lines addObject:[NSString stringWithFormat:NSLocalizedString(@"ONEDRIVE_FOLDER_NOT_ENOUGH_SPACE", nil),
+                          [self stringForSize:availableCapacity]]];
+    }
+
+    [self showFolderAlertWithMessage:[lines componentsJoinedByString:@"\n\n"]
+                                scan:scan.numberOfNewFiles > 0 ? scan : nil];
+}
+
+/// Offers to download the files of the scan, if there is one.
+- (void)showFolderAlertWithMessage:(NSString *)message scan:(VLCOneDriveFolderScan *)scan
+{
+    NSString *title = NSLocalizedString(scan ? @"ONEDRIVE_DOWNLOAD_FOLDER" : @"BUTTON_DOWNLOAD", nil);
+    UIAlertController *alertController = [UIAlertController alertControllerWithTitle:title
+                                                                             message:message
+                                                                      preferredStyle:UIAlertControllerStyleAlert];
+    if (scan) {
+        [alertController addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"BUTTON_DOWNLOAD", nil)
+                                                            style:UIAlertActionStyleDefault
+                                                          handler:^(UIAlertAction *action) {
+            [self->_oneDriveController downloadFilesOfScan:scan];
+        }]];
+    }
+    [alertController addAction:[UIAlertAction actionWithTitle:NSLocalizedString(scan ? @"BUTTON_CANCEL" : @"BUTTON_OK", nil)
+                                                        style:UIAlertActionStyleCancel
+                                                      handler:nil]];
+    [self presentViewController:alertController animated:YES completion:nil];
+}
+
+- (NSString *)stringForNumberOfFiles:(NSUInteger)count
+{
+    if (count == 1)
+        return NSLocalizedString(@"ONE_FILE", nil);
+    return [NSString stringWithFormat:NSLocalizedString(@"NUM_OF_FILES", nil), (int)count];
+}
+
+- (NSString *)stringForSize:(int64_t)size
+{
+    return [NSByteCountFormatter stringFromByteCount:size countStyle:NSByteCountFormatterCountStyleFile];
 }
 
 @end

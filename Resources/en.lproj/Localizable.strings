@@ -232,6 +232,13 @@
 "GDRIVE_SHARED_WITH_ME" = "Shared with me";
 
 "ONEDRIVE_MEDIA_WITHOUT_URL" = "The selected media doesn't have a playable URL.";
+"ONEDRIVE_DOWNLOAD_FOLDER" = "Download folder?";
+"ONEDRIVE_FOLDER_SCANNING" = "Looking for media in \"%@\" and its subfolders…";
+"ONEDRIVE_FOLDER_SUMMARY" = "\"%1$@\" contains %2$@ to download (%3$@).";
+"ONEDRIVE_FOLDER_NOTHING_TO_DOWNLOAD" = "There is no new media to download in \"%@\".";
+"ONEDRIVE_FOLDER_ALREADY_DOWNLOADED" = "Already downloaded or waiting: %@.";
+"ONEDRIVE_FOLDER_NOT_ENOUGH_SPACE" = "You don't have enough free space left for all of it. Available: %@.";
+"ONEDRIVE_DOWNLOADS_FAILED" = "Failed downloads: %1$lu. Download the folder again to get only the missing files.\n\n%2$@";
 
 "DISK_FULL" = "Storage Limit Reached";
 "DISK_FULL_FORMAT" = "%@ cannot be stored on your %@, because you don't have enough free space left.";
