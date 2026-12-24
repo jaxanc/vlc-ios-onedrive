@@ -7,6 +7,8 @@ A personal fork of [VLC for iOS](https://code.videolan.org/videolan/vlc-ios). Ch
 - The number of files, their size and any lack of space are shown before downloading
 - OneDrive uses Microsoft Graph instead of the archived OneDrive SDK, and logs in with the system's
   web browser. It only asks for read access to your files
+- OneDrive downloads continue in the background, survive a restart of the app and show up in Transfers,
+  where they can be cancelled
 - Failed downloads are reported, and the screen stays on while downloading
 - The Debug and Release builds of `VLC-iOS-no-watch` drop CarPlay, Siri, iCloud, Apple Pay and multicast,
   which need a paid Apple developer account or Apple's approval

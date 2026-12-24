@@ -14,7 +14,8 @@
 #import "VLCOneDriveConstants.h"
 #import "NSString+SupportedMedia.h"
 #import "UIApplication+VLCTopViewController.h"
-#import "VLCActivityManager.h"
+#import "VLCAppCoordinator.h"
+#import "VLCTransferController.h"
 #import "VLC-Swift.h"
 
 /// A OneDrive item along with the local folder it belongs to. For a folder, that is its own local folder.
@@ -75,20 +76,15 @@
 
 @end
 
-@interface VLCOneDriveController ()
+@interface VLCOneDriveController () <VLCOneDriveDownloaderDelegate, VLCExternalDownloadCanceller>
 {
-    // The download state is only accessed on the main thread
-    NSMutableArray<VLCOneDriveDownload *> *_pendingDownloads;
-    VLCOneDriveDownload *_currentDownload;
+    VLCOneDriveDownloader *_downloader;
+    // The identifiers of the downloads in the list of transfers, by item ID
+    NSMutableDictionary<NSString *, NSNumber *> *_transferTokens;
     NSUInteger _numberOfFailedDownloads;
     NSString *_lastErrorDescription;
-    BOOL _idleTimerDisabled;
-    NSProgress *_progress;
-
-    CGFloat _averageSpeed;
-    CGFloat _fileSize;
-    NSTimeInterval _startDL;
-    NSTimeInterval _lastStatsUpdate;
+    BOOL _isPaused;
+    UIBackgroundTaskIdentifier _backgroundTask;
 
     VLCOneDriveClient *_client;
     NSArray<VLCOneDriveItem *> *_currentItems;
@@ -98,8 +94,6 @@
 }
 
 @end
-
-static void *ProgressObserverContext = &ProgressObserverContext;
 
 @implementation VLCOneDriveController
 
@@ -122,6 +116,22 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     if (self) {
         _client = [[VLCOneDriveClient alloc] initWithClientID:kVLCOneDriveClientID];
         [self setupSession];
+
+        _transferTokens = [[NSMutableDictionary alloc] init];
+        _backgroundTask = UIBackgroundTaskInvalid;
+        _downloader = [[VLCOneDriveDownloader alloc] initWithClient:_client documentsPath:[self documentPath]];
+        _downloader.delegate = self;
+        _downloader.isInBackground = [UIApplication sharedApplication].applicationState == UIApplicationStateBackground;
+
+        NSNotificationCenter *notificationCenter = [NSNotificationCenter defaultCenter];
+        [notificationCenter addObserver:self
+                               selector:@selector(applicationDidEnterBackground:)
+                                   name:UIApplicationDidEnterBackgroundNotification
+                                 object:nil];
+        [notificationCenter addObserver:self
+                               selector:@selector(applicationDidBecomeActive:)
+                                   name:UIApplicationDidBecomeActiveNotification
+                                 object:nil];
     }
     return self;
 }
@@ -148,12 +158,14 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         APLog(@"VLCOneDriveController: Authentication complete.");
         [self setupSession];
         [self sessionWasUpdated];
+        self->_isPaused = NO;
+        [self->_downloader fill];
     }];
 }
 
 - (void)logout
 {
-    [_pendingDownloads removeAllObjects];
+    [_downloader cancelAll];
     [_client signOut];
     [self setupSession];
     [self.delegate mediaListUpdated];
@@ -334,21 +346,12 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     if (item.isFolder)
         return;
 
-    [self enqueueDownloads:@[[[VLCOneDriveDownload alloc] initWithItem:item directoryPath:[self documentPath]]]];
+    [_downloader addItem:item directoryPath:[self documentPath]];
 }
 
 - (NSString *)documentPath
 {
     return NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-}
-
-- (void)enqueueDownloads:(NSArray<VLCOneDriveDownload *> *)downloads
-{
-    if (!_pendingDownloads)
-        _pendingDownloads = [[NSMutableArray alloc] init];
-    [_pendingDownloads addObjectsFromArray:downloads];
-
-    [self _triggerNextDownload];
 }
 
 - (int64_t)availableCapacity
@@ -357,12 +360,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     NSDictionary *values = [documentURL resourceValuesForKeys:@[NSURLVolumeAvailableCapacityForImportantUsageKey] error:nil];
     int64_t capacity = [values[NSURLVolumeAvailableCapacityForImportantUsageKey] longLongValue];
 
-    for (VLCOneDriveDownload *download in _pendingDownloads) {
-        capacity -= download.item.size;
-    }
-    if (_currentDownload)
-        capacity -= _currentDownload.item.size;
-    return MAX(capacity, 0);
+    return MAX(capacity - _downloader.remainingSize, 0);
 }
 
 #pragma mark - folder download
@@ -451,26 +449,14 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 - (void)addItem:(VLCOneDriveItem *)item inDirectory:(NSString *)directoryPath toScan:(VLCOneDriveFolderScan *)scan
 {
-    if ([self isItemWaitingForDownload:item] || [self isItem:item inDirectory:directoryPath]) {
+    if ([_downloader containsItemWithID:item.itemID] || [self isItem:item inDirectory:directoryPath]) {
         scan.numberOfExistingFiles++;
         return;
     }
     [scan.downloads addObject:[[VLCOneDriveDownload alloc] initWithItem:item directoryPath:directoryPath]];
 }
 
-- (BOOL)isItemWaitingForDownload:(VLCOneDriveItem *)item
-{
-    if ([_currentDownload.item.itemID isEqualToString:item.itemID])
-        return YES;
-
-    for (VLCOneDriveDownload *download in _pendingDownloads) {
-        if ([download.item.itemID isEqualToString:item.itemID])
-            return YES;
-    }
-    return NO;
-}
-
-/// Also finds a file which was renamed by -createPotentialPathFrom:, as "Movie_1.mkv" for example.
+/// Also finds a file which was renamed to not replace another one, as "Movie_1.mkv" for example.
 - (BOOL)isItem:(VLCOneDriveItem *)item inDirectory:(NSString *)directoryPath
 {
     NSFileManager *fileManager = [NSFileManager defaultManager];
@@ -490,79 +476,139 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 - (void)downloadFilesOfScan:(VLCOneDriveFolderScan *)scan
 {
-    [self enqueueDownloads:scan.downloads];
+    for (VLCOneDriveDownload *download in scan.downloads) {
+        [_downloader addItem:download.item directoryPath:download.directoryPath];
+    }
 }
 
-#pragma mark - download queue
+#pragma mark - background
 
-- (void)downloadODItem:(VLCOneDriveDownload *)download
+- (void)restoreDownloads
 {
-    VLCOneDriveItem *item = download.item;
-    [self downloadStarted];
-    NSProgress *progress = [_client downloadItem:item completionHandler:^(NSURL *filePath, NSError *error) {
-        // The temporary file is gone once this block returns, so it needs to be moved right away
-        NSError *downloadError = error;
-        if (!downloadError) {
-            NSFileManager *fileManager = [NSFileManager defaultManager];
-            NSError *fileError;
-            NSString *newFilePath = [self createPotentialPathFrom:[self pathByAppendingName:item.name
-                                                                                     toPath:download.directoryPath]];
-            if (![fileManager createDirectoryAtPath:download.directoryPath
-                        withIntermediateDirectories:YES
-                                         attributes:nil
-                                              error:&fileError]
-                || ![fileManager moveItemAtURL:filePath
-                                         toURL:[NSURL fileURLWithPath:newFilePath]
-                                         error:&fileError]) {
-                downloadError = fileError;
-            }
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (downloadError) {
-                [self downloadFailedWithErrorDescription:downloadError.localizedDescription];
-            }
-            [self downloadEndedWithSuccess:downloadError == nil];
-        });
+    [_downloader start];
+}
+
+- (BOOL)handleEventsForBackgroundURLSession:(NSString *)identifier completionHandler:(void (^)(void))completionHandler
+{
+    if (![identifier isEqualToString:VLCOneDriveDownloader.sessionIdentifier])
+        return NO;
+
+    [_downloader handleBackgroundEventsWithCompletionHandler:completionHandler];
+    return YES;
+}
+
+- (void)applicationDidEnterBackground:(NSNotification *)notification
+{
+    _downloader.isInBackground = YES;
+
+    [self endBackgroundTask];
+    _backgroundTask = [[UIApplication sharedApplication] beginBackgroundTaskWithName:@"OneDrive" expirationHandler:^{
+        [self endBackgroundTask];
     }];
-    [self showProgress:progress];
+    [_downloader fillWithCompletionHandler:^{
+        [self endBackgroundTask];
+    }];
 }
 
-- (void)_triggerNextDownload
+- (void)endBackgroundTask
 {
-    if (_currentDownload)
+    if (_backgroundTask == UIBackgroundTaskInvalid)
         return;
 
-    if (_pendingDownloads.count == 0) {
-        [self downloadQueueFinished];
-        return;
-    }
-
-    if (!_idleTimerDisabled) {
-        // iOS suspends the downloads when the device locks itself
-        _idleTimerDisabled = YES;
-        [[VLCActivityManager defaultManager] disableIdleTimer];
-    }
-
-    _currentDownload = _pendingDownloads.firstObject;
-    [_pendingDownloads removeObjectAtIndex:0];
-    [self downloadODItem:_currentDownload];
-
-    if ([self.delegate respondsToSelector:@selector(numberOfFilesWaitingToBeDownloadedChanged)])
-        [self.delegate numberOfFilesWaitingToBeDownloadedChanged];
+    [[UIApplication sharedApplication] endBackgroundTask:_backgroundTask];
+    _backgroundTask = UIBackgroundTaskInvalid;
 }
 
-- (void)downloadQueueFinished
+- (void)applicationDidBecomeActive:(NSNotification *)notification
 {
-    if (_idleTimerDisabled) {
-        _idleTimerDisabled = NO;
-        [[VLCActivityManager defaultManager] activateIdleTimer];
-    }
+    _downloader.isInBackground = NO;
+    [_downloader fill];
+    [self showFailedDownloads];
+}
 
-    if (_numberOfFailedDownloads == 0)
+#pragma mark - downloader delegate
+
+- (VLCTransferController *)transferController
+{
+    return [VLCAppCoordinator sharedInstance].transferController;
+}
+
+- (void)downloadAddedWithItemID:(NSString *)itemID name:(NSString *)name
+{
+    _transferTokens[itemID] = @([self.transferController startExternalDownloadWithName:name canceller:self]);
+}
+
+- (void)downloadProgressedWithItemID:(NSString *)itemID receivedBytes:(int64_t)receivedBytes expectedBytes:(int64_t)expectedBytes
+{
+    [self.transferController updateExternalDownload:_transferTokens[itemID].unsignedIntegerValue
+                                      receivedBytes:receivedBytes
+                                      expectedBytes:expectedBytes];
+}
+
+- (void)downloadFinishedWithItemID:(NSString *)itemID filePath:(NSString *)filePath
+{
+    [self.transferController finishExternalDownload:_transferTokens[itemID].unsignedIntegerValue filePath:filePath];
+    [self removeTransferOfItemWithID:itemID];
+
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, NSLocalizedString(@"GDRIVE_DOWNLOAD_SUCCESSFUL", nil));
+    // FIXME: Replace notifications by cleaner observers
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSNotification.VLCNewFileAddedNotification
+                                                        object:self];
+}
+
+- (void)downloadFailedWithItemID:(NSString *)itemID error:(NSError *)error
+{
+    APLog(@"VLCOneDriveController: Download failed (%@)", error.localizedDescription);
+    [self.transferController failExternalDownload:_transferTokens[itemID].unsignedIntegerValue
+                                 errorDescription:error.localizedDescription];
+    _numberOfFailedDownloads++;
+    _lastErrorDescription = error.localizedDescription;
+    [self removeTransferOfItemWithID:itemID];
+}
+
+- (void)downloadCancelledWithItemID:(NSString *)itemID
+{
+    [self.transferController cancelExternalDownload:_transferTokens[itemID].unsignedIntegerValue];
+    [self removeTransferOfItemWithID:itemID];
+}
+
+- (void)downloadsPausedWithError:(NSError *)error
+{
+    [self sessionWasUpdated];
+    if (_isPaused)
+        return;
+    _isPaused = YES;
+    _lastErrorDescription = error.localizedDescription;
+    [self showFailedDownloads];
+}
+
+- (void)removeTransferOfItemWithID:(NSString *)itemID
+{
+    [_transferTokens removeObjectForKey:itemID];
+    if (_transferTokens.count == 0)
+        [self showFailedDownloads];
+}
+
+- (void)cancelExternalDownloadWithToken:(NSUInteger)token
+{
+    NSString *itemID = [_transferTokens allKeysForObject:@(token)].firstObject;
+    if (itemID)
+        [_downloader cancelItemWithID:itemID];
+}
+
+/// Waits until all the downloads are done and the user is there to see the alert.
+- (void)showFailedDownloads
+{
+    if (!_lastErrorDescription || (_transferTokens.count > 0 && !_isPaused))
+        return;
+    if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive)
         return;
 
-    NSString *message = [NSString stringWithFormat:NSLocalizedString(@"ONEDRIVE_DOWNLOADS_FAILED", nil),
-                         (unsigned long)_numberOfFailedDownloads, _lastErrorDescription ?: @""];
+    NSString *message = _lastErrorDescription;
+    if (_numberOfFailedDownloads > 0) {
+        message = [NSString stringWithFormat:NSLocalizedString(@"ONEDRIVE_DOWNLOADS_FAILED", nil),
+                   (unsigned long)_numberOfFailedDownloads, _lastErrorDescription];
+    }
     _numberOfFailedDownloads = 0;
     _lastErrorDescription = nil;
 
@@ -573,96 +619,6 @@ static void *ProgressObserverContext = &ProgressObserverContext;
                                                         style:UIAlertActionStyleCancel
                                                       handler:nil]];
     [[UIApplication sharedApplication].topViewController presentViewController:alertController animated:YES completion:nil];
-}
-
-- (void)downloadStarted
-{
-    _startDL = [NSDate timeIntervalSinceReferenceDate];
-    if ([self.delegate respondsToSelector:@selector(operationWithProgressInformationStarted)])
-        [self.delegate operationWithProgressInformationStarted];
-}
-
-- (void)downloadEndedWithSuccess:(BOOL)success
-{
-    if (success) {
-        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, NSLocalizedString(@"GDRIVE_DOWNLOAD_SUCCESSFUL", nil));
-    }
-
-    if ([self.delegate respondsToSelector:@selector(operationWithProgressInformationStopped)])
-        [self.delegate operationWithProgressInformationStopped];
-
-    // FIXME: Replace notifications by cleaner observers
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSNotification.VLCNewFileAddedNotification
-                                                        object:self];
-    [self hideProgress];
-    _currentDownload = nil;
-    [self _triggerNextDownload];
-}
-
-- (void)downloadFailedWithErrorDescription:(NSString *)description
-{
-    APLog(@"VLCOneDriveController: Download failed (%@)", description);
-    _numberOfFailedDownloads++;
-    _lastErrorDescription = description;
-}
-
-- (void)showProgress:(NSProgress *)progress
-{
-    _progress = progress;
-    [progress addObserver:self forKeyPath:NSStringFromSelector(@selector(fractionCompleted)) options:0 context:ProgressObserverContext];
-}
-
-- (void)hideProgress
-{
-    if (_progress) {
-        [_progress removeObserver:self forKeyPath:NSStringFromSelector(@selector(fractionCompleted)) context:ProgressObserverContext];
-        _progress = nil;
-    }
-}
-
-- (void)progressUpdatedTo:(CGFloat)percentage receivedDataSize:(CGFloat)receivedDataSize expectedDownloadSize:(CGFloat)expectedDownloadSize
-{
-    [self progressUpdated:percentage];
-    [self calculateRemainingTime:receivedDataSize expectedDownloadSize:expectedDownloadSize];
-}
-
-- (void)progressUpdated:(CGFloat)progress
-{
-    if ([self.delegate respondsToSelector:@selector(currentProgressInformation:)])
-        [self.delegate currentProgressInformation:progress];
-}
-
-- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
-{
-    if (context == ProgressObserverContext) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            NSProgress *progress = object;
-            // The completed unit count only changes once the download is done
-            [self progressUpdatedTo:progress.fractionCompleted
-                   receivedDataSize:progress.fractionCompleted * progress.totalUnitCount
-               expectedDownloadSize:progress.totalUnitCount];
-        });
-    } else {
-        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
-    }
-}
-
-- (void)calculateRemainingTime:(CGFloat)receivedDataSize expectedDownloadSize:(CGFloat)expectedDownloadSize
-{
-    CGFloat lastSpeed = receivedDataSize / ([NSDate timeIntervalSinceReferenceDate] - _startDL);
-    CGFloat smoothingFactor = 0.005;
-    _averageSpeed = isnan(_averageSpeed) ? lastSpeed : smoothingFactor * lastSpeed + (1 - smoothingFactor) * _averageSpeed;
-
-    CGFloat RemainingInSeconds = (expectedDownloadSize - receivedDataSize)/_averageSpeed;
-
-    NSDate *date = [NSDate dateWithTimeIntervalSince1970:RemainingInSeconds];
-    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
-    [formatter setDateFormat:@"HH:mm:ss"];
-    [formatter setTimeZone:[NSTimeZone timeZoneForSecondsFromGMT:0]];
-
-    NSString  *remaingTime = [formatter stringFromDate:date];
-    if ([self.delegate respondsToSelector:@selector(updateRemainingTime:)])
-        [self.delegate updateRemainingTime:remaingTime];
 }
 
 @end

@@ -36,6 +36,11 @@
 
 - (void)loginWithViewController:(UIViewController*)presentingViewController;
 
+/// Continues the downloads of the last launch. To be called when the app launches.
+- (void)restoreDownloads;
+/// Returns NO if the session doesn't belong to OneDrive.
+- (BOOL)handleEventsForBackgroundURLSession:(NSString *)identifier completionHandler:(void (^)(void))completionHandler;
+
 - (void)startDownloadingODItem:(VLCOneDriveItem *)item;
 
 /// Looks for media in the folder and all of its subfolders. The completion handler is called on

@@ -158,37 +158,10 @@ final class OneDriveClient: NSObject {
         return items
     }
 
-    /// Downloads the file to a temporary location. The completion handler is called on an arbitrary
-    /// thread, and the file is removed as soon as it returns.
-    @objc(downloadItem:completionHandler:)
-    func download(_ item: OneDriveItem, completionHandler: @escaping (URL?, Error?) -> Void) -> Progress {
-        let progress = Progress(totalUnitCount: max(item.size, 1))
-        Task {
-            do {
-                let request = try await downloadRequest(for: item)
-                let task = urlSession.downloadTask(with: request) { location, response, error in
-                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    if let error = error {
-                        completionHandler(nil, error)
-                    } else if let location = location, status == 200 {
-                        completionHandler(location, nil)
-                    } else {
-                        completionHandler(nil, OneDriveError.server(status: status, message: nil))
-                    }
-                }
-                progress.addChild(task.progress, withPendingUnitCount: progress.totalUnitCount)
-                task.resume()
-            } catch {
-                completionHandler(nil, error)
-            }
-        }
-        return progress
-    }
-
-    private func downloadRequest(for item: OneDriveItem) async throws -> URLRequest {
-        // The item may have been waiting for hours, so its own download URL might be expired
-        let currentItem: OneDriveItem = try await get(URL(string: Self.drive + "items/" + Self.pathEncoded(item.itemID))!)
-        guard let url = currentItem.downloadURL else {
+    /// The request is only valid for a limited time.
+    func downloadRequest(forItemWithID itemID: String) async throws -> (request: URLRequest, size: Int64) {
+        let item: OneDriveItem = try await get(URL(string: Self.drive + "items/" + Self.pathEncoded(itemID))!)
+        guard let url = item.downloadURL else {
             throw OneDriveError.invalidResponse
         }
 
@@ -197,7 +170,7 @@ final class OneDriveClient: NSObject {
         if url.host == Self.host {
             request.setValue("Bearer " + (try await authenticator.validAccessToken()), forHTTPHeaderField: "Authorization")
         }
-        return request
+        return (request, item.size)
     }
 
     // MARK: - Requests

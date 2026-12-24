@@ -11,6 +11,8 @@ final class FakeServer: URLProtocol {
 
     override class func canInit(with request: URLRequest) -> Bool { return true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { return request }
+    /// To be able to have several downloads at the same time
+    static var fileDelay = 0.0
     override func stopLoading() {}
 
     override func startLoading() {
@@ -27,10 +29,19 @@ final class FakeServer: URLProtocol {
         let reply = Self.handler(request, String(data: body, encoding: .utf8)!)
         Self.lock.unlock()
 
-        let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        let delay = request.url!.host == "d.example" ? Self.fileDelay : 0
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+            if reply.status < 0 {
+                // Stopped by the system, instead of a network problem
+                let userInfo = [NSURLErrorBackgroundTaskCancelledReasonKey: NSURLErrorCancelledReasonUserForceQuitApplication]
+                self.client?.urlProtocol(self, didFailWithError: NSError(domain: NSURLErrorDomain, code: reply.status, userInfo: userInfo))
+                return
+            }
+            let response = HTTPURLResponse(url: self.request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!
+            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            self.client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
     }
 
     static func reset(_ handler: @escaping (URLRequest, String) -> Reply) {
@@ -162,34 +173,14 @@ func runTests() async throws {
     FakeServer.reset { _, _ in (404, [:], #"{"error":{"code":"itemNotFound","message":"Item does not exist"}}"#) }
     check(await failure { _ = try await client.children(ofItemWithID: "x") }?.localizedDescription == "Item does not exist", "error message")
 
-    // Downloads use a new URL, without the token
-    FakeServer.reset { request, _ in
-        request.url!.host == "d.example" ? (200, [:], "movie") : (200, [:], #"{"id":"2","@microsoft.graph.downloadUrl":"https://d.example/new"}"#)
-    }
-    func download() async -> (String?, Error?) {
-        return await withCheckedContinuation { continuation in
-            _ = client.download(items[1]) { location, error in
-                continuation.resume(returning: (location.flatMap { try? String(contentsOf: $0, encoding: .utf8) }, error))
-            }
-        }
-    }
-    let (content, _) = await download()
-    check(content == "movie", "download")
-    let fileRequest = FakeServer.requests.first { $0.url!.host == "d.example" }
-    check(fileRequest?.url?.path == "/new" && fileRequest?.value(forHTTPHeaderField: "Authorization") == nil, "download request")
-
-    // Authenticated download URLs, which replace the pre-authenticated ones
-    FakeServer.reset { request, _ in
-        request.url!.path.hasSuffix("contentStream") ? (200, [:], "movie") : (200, [:], #"{"id":"2","@microsoft.graph.downloadUrl":"https://graph.microsoft.com/v1.0/contentStream"}"#)
-    }
-    _ = await download()
-    check(FakeServer.requests.last?.value(forHTTPHeaderField: "Authorization") == "Bearer A1", "authenticated download")
-
-    FakeServer.reset { request, _ in
-        request.url!.host == "d.example" ? (403, [:], "expired") : (200, [:], #"{"id":"2","@microsoft.graph.downloadUrl":"https://d.example/new"}"#)
-    }
-    let (rejected, error) = await download()
-    check(rejected == nil && error != nil, "error page is not a movie")
+    // Download URLs, with and without a login
+    FakeServer.reset { _, _ in (200, [:], #"{"id":"2","size":5,"@microsoft.graph.downloadUrl":"https://d.example/new"}"#) }
+    var (request, size) = try await client.downloadRequest(forItemWithID: "2")
+    check(request.url?.host == "d.example" && size == 5, "download request")
+    check(request.value(forHTTPHeaderField: "Authorization") == nil, "no token for other servers")
+    FakeServer.reset { _, _ in (200, [:], #"{"id":"2","@microsoft.graph.downloadUrl":"https://graph.microsoft.com/v1.0/contentStream"}"#) }
+    (request, size) = try await client.downloadRequest(forItemWithID: "2")
+    check(request.value(forHTTPHeaderField: "Authorization") == "Bearer A1", "authenticated download request")
 
     // A server problem keeps the login, an expired login doesn't
     FakeServer.reset { _, _ in (503, [:], "") }
@@ -203,8 +194,177 @@ func runTests() async throws {
     check(store.refreshToken == nil && !client.isSignedIn, "logout")
 }
 
+// MARK: - Downloads
+
+@MainActor
+final class Recorder: OneDriveDownloaderDelegate {
+    var events = [String]()
+    func downloadAdded(itemID: String, name: String) { events.append("added \(itemID)") }
+    func downloadProgressed(itemID: String, receivedBytes: Int64, expectedBytes: Int64) {}
+    func downloadFinished(itemID: String, filePath: String) { events.append("finished \(itemID)") }
+    func downloadFailed(itemID: String, error: Error) { events.append("failed \(itemID)") }
+    func downloadCancelled(itemID: String) { events.append("cancelled \(itemID)") }
+    func downloadsPaused(error: Error) { events.append("paused") }
+
+    func count(_ prefix: String) -> Int {
+        return events.filter { $0.hasPrefix(prefix) }.count
+    }
+}
+
+@MainActor
+func runDownloadTests() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let documents = folder.appendingPathComponent("Documents").path
+    let tokens = MemoryStore()
+    tokens.refreshToken = "R"
+
+    func launch() -> (OneDriveDownloader, Recorder) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let downloader = OneDriveDownloader(client: makeClient(tokens), documentsPath: documents,
+                                            storeURL: folder.appendingPathComponent("queue.json"), configuration: configuration)
+        let recorder = Recorder()
+        downloader.delegate = recorder
+        downloader.start()
+        return (downloader, recorder)
+    }
+    func item(_ id: String, name: String? = nil) throws -> OneDriveItem {
+        return try JSONDecoder().decode(OneDriveItem.self, from: Data(#"{"id":"\#(id)","name":"\#(name ?? id + ".mkv")","size":5}"#.utf8))
+    }
+    func content(_ path: String) -> String? {
+        return try? String(contentsOfFile: documents + path, encoding: .utf8)
+    }
+    func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<500 where !condition() {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+    /// Files come from d.example, everything else is answered like OneDrive does
+    func serve(_ file: @escaping (String) -> FakeServer.Reply) {
+        FakeServer.reset { request, _ in
+            if isTokenRequest(request) {
+                return (200, [:], #"{"access_token":"A","expires_in":3600}"#)
+            }
+            let id = request.url!.lastPathComponent
+            if request.url!.host == "d.example" {
+                return file(id)
+            }
+            if id == "deleted" {
+                return (404, [:], "")
+            }
+            return (200, [:], #"{"id":"\#(id)","size":5,"@microsoft.graph.downloadUrl":"https://d.example/\#(id)"}"#)
+        }
+    }
+    func numberOfFileRequests(_ id: String) -> Int {
+        return FakeServer.requests.filter { $0.url!.host == "d.example" && $0.url!.lastPathComponent == id }.count
+    }
+
+    serve { _ in (200, [:], "movie") }
+    var (downloader, recorder) = launch()
+    for id in ["1", "2", "3", "4", "5"] {
+        downloader.add(try item(id), directoryPath: documents + "/Shows/Season 1")
+    }
+    downloader.add(try item("1"), directoryPath: documents)
+    check(downloader.contains(itemID: "5") && downloader.remainingSize == 25, "queue")
+    try await wait { recorder.count("finished") == 5 }
+    check(recorder.count("added") == 5 && recorder.count("finished") == 5, "all files, without duplicates")
+    check(content("/Shows/Season 1/5.mkv") == "movie", "folder structure")
+    check(downloader.remainingSize == 0, "queue is empty")
+
+    downloader.add(try item("6", name: "5.mkv"), directoryPath: documents + "/Shows/Season 1")
+    downloader.add(try item("7", name: "../../../x.mkv"), directoryPath: documents)
+    try await wait { recorder.count("finished") == 7 }
+    check(content("/Shows/Season 1/5_1.mkv") == "movie", "existing files are kept")
+    check(content("/.._.._.._x.mkv") == "movie", "files stay in the documents folder")
+
+    // Failures don't stop the queue
+    var attempts = 0
+    serve { id in
+        if id == "flaky" {
+            attempts += 1
+        }
+        return id == "bad" || (id == "flaky" && attempts == 1) ? (403, [:], "error page") : (200, [:], "movie")
+    }
+    recorder.events = []
+    for id in ["deleted", "bad", "flaky", "good"] {
+        downloader.add(try item(id), directoryPath: documents)
+    }
+    try await wait { recorder.count("finished") + recorder.count("failed") == 4 }
+    check(recorder.count("failed deleted") == 1 && recorder.count("failed bad") == 1, "failures")
+    check(numberOfFileRequests("bad") == 3 && content("/bad.mkv") == nil, "limited attempts")
+    check(content("/flaky.mkv") == "movie" && content("/good.mkv") == "movie", "other files")
+
+    // An interruption by the system isn't the fault of the file
+    var interruptions = 0
+    serve { _ in
+        interruptions += 1
+        return interruptions <= 5 ? (NSURLErrorCancelled, [:], "") : (200, [:], "movie")
+    }
+    downloader.add(try item("interrupted"), directoryPath: documents)
+    try await wait { recorder.count("finished interrupted") == 1 }
+    check(content("/interrupted.mkv") == "movie", "interrupted download")
+
+    // Number of files handed over, and cancelling
+    FakeServer.fileDelay = 1
+    serve { _ in (200, [:], "movie") }
+    recorder.events = []
+    let ids = (1...25).map { "c\($0)" }
+    for id in ids {
+        downloader.add(try item(id), directoryPath: documents)
+    }
+    try await Task.sleep(nanoseconds: 400_000_000)
+    let foregroundCount = FakeServer.requests.filter { $0.url!.host != "d.example" }.count
+    check(foregroundCount == 3, "foreground limit (\(foregroundCount))")
+    downloader.isInBackground = true
+    await withCheckedContinuation { continuation in
+        downloader.fill { continuation.resume() }
+    }
+    let backgroundCount = FakeServer.requests.filter { $0.url!.host != "d.example" }.count
+    check(backgroundCount == 20, "background limit (\(backgroundCount))")
+    downloader.cancel(itemID: "c1")
+    check(recorder.events.last == "cancelled c1" && !downloader.contains(itemID: "c1"), "cancel")
+    downloader.cancelAll()
+    try await Task.sleep(nanoseconds: 1_300_000_000)
+    check(recorder.count("cancelled") == 25 && recorder.count("finished") == 0 && recorder.count("failed") == 0, "cancel all")
+    check(content("/c2.mkv") == nil, "cancelled files are not stored")
+    FakeServer.fileDelay = 0
+
+    // The queue survives the end of the app, and an expired login
+    tokens.refreshToken = nil
+    downloader.add(try item("later"), directoryPath: documents + "/Shows")
+    try await Task.sleep(nanoseconds: 100_000_000)
+    (downloader, recorder) = launch()
+    check(recorder.events == ["added later"] && downloader.contains(itemID: "later"), "queue is restored")
+    try await Task.sleep(nanoseconds: 200_000_000)
+    check(recorder.events == ["added later"], "waits for the login")
+    tokens.refreshToken = "R"
+    downloader.fill()
+    try await wait { recorder.count("finished") == 1 }
+    check(content("/Shows/later.mkv") == "movie", "restored download")
+    (downloader, recorder) = launch()
+    check(recorder.events.isEmpty, "finished downloads are not restored")
+
+    // The login expires with files in the queue
+    tokens.refreshToken = "expired"
+    FakeServer.reset { _, _ in (400, [:], #"{"error":"invalid_grant"}"#) }
+    downloader.add(try item("last"), directoryPath: documents)
+    try await wait { recorder.events.contains("paused") }
+    check(recorder.events == ["added last", "paused"] && downloader.contains(itemID: "last"), "expired login pauses the queue")
+
+    // iOS may suspend the app once the events were handled
+    downloader.cancelAll()
+    var isHandled = false
+    downloader.handleBackgroundEvents { isHandled = true }
+    downloader.urlSessionDidFinishEvents(forBackgroundURLSession: .shared)
+    try await wait { isHandled }
+    check(isHandled, "background events")
+
+    try FileManager.default.removeItem(at: folder)
+}
+
 do {
     try await runTests()
+    try await runDownloadTests()
 } catch {
     check(false, "unexpected error: \(error)")
 }

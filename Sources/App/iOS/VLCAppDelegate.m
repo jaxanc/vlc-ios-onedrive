@@ -24,6 +24,9 @@
 #import "VLCAppSceneDelegate.h"
 #import "VLCMLMedia+isWatched.h"
 #import "PodcastBackgroundRefresher.h"
+#if TARGET_OS_IOS
+#import "VLCOneDriveController.h"
+#endif
 #if (TARGET_OS_IOS || TARGET_OS_WATCH) && !NO_WATCH
 #import <WatchConnectivity/WatchConnectivity.h>
 #endif
@@ -181,6 +184,9 @@
     }
 
     [[PodcastBackgroundRefresher sharedInstance] registerTasks];
+#if TARGET_OS_IOS
+    [[VLCOneDriveController sharedInstance] restoreDownloads];
+#endif
 
 #if (TARGET_OS_IOS || TARGET_OS_WATCH) && !NO_WATCH
     if ([WCSession isSupported]) {
@@ -196,6 +202,17 @@
 
     return YES;
 }
+
+#if TARGET_OS_IOS
+- (void)application:(UIApplication *)application handleEventsForBackgroundURLSession:(NSString *)identifier
+  completionHandler:(void (^)(void))completionHandler
+{
+    if (![[VLCOneDriveController sharedInstance] handleEventsForBackgroundURLSession:identifier
+                                                                   completionHandler:completionHandler]) {
+        completionHandler();
+    }
+}
+#endif
 
 #pragma mark - Handoff
 
