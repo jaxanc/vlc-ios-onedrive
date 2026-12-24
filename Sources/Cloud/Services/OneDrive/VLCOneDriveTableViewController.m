@@ -324,7 +324,7 @@
 /// Offers to download the files of the scan, if there is one.
 - (void)showFolderAlertWithMessage:(NSString *)message scan:(VLCOneDriveFolderScan *)scan
 {
-    NSString *title = NSLocalizedString(scan ? @"ONEDRIVE_DOWNLOAD_FOLDER" : @"BUTTON_DOWNLOAD", nil);
+    NSString *title = scan ? NSLocalizedString(@"ONEDRIVE_DOWNLOAD_FOLDER", nil) : NSLocalizedString(@"BUTTON_DOWNLOAD", nil);
     UIAlertController *alertController = [UIAlertController alertControllerWithTitle:title
                                                                              message:message
                                                                       preferredStyle:UIAlertControllerStyleAlert];
@@ -335,7 +335,7 @@
             [self->_oneDriveController downloadFilesOfScan:scan];
         }]];
     }
-    [alertController addAction:[UIAlertAction actionWithTitle:NSLocalizedString(scan ? @"BUTTON_CANCEL" : @"BUTTON_OK", nil)
+    [alertController addAction:[UIAlertAction actionWithTitle:scan ? NSLocalizedString(@"BUTTON_CANCEL", nil) : NSLocalizedString(@"BUTTON_OK", nil)
                                                         style:UIAlertActionStyleCancel
                                                       handler:nil]];
     [self presentViewController:alertController animated:YES completion:nil];
