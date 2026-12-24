@@ -10,4 +10,4 @@
  * Refer to the COPYING file of the official project for license.
  *****************************************************************************/
 
-#define kVLCOneDriveClientID @""
+#define kVLCOneDriveClientID @"69ab6b29-3fa1-4224-85e8-4592f60af13e"

@@ -301,12 +301,11 @@ final class OneDriveDownloader: NSObject {
     private func remove(_ download: Download) {
         downloads.removeAll { $0 === download }
         save()
-        guard download.taskIdentifier != nil else {
+        guard let taskIdentifier = download.taskIdentifier else {
             return
         }
         session.getAllTasks { tasks in
-            tasks.filter { $0.taskDescription == download.itemID && $0.taskIdentifier == download.taskIdentifier }
-                .forEach { $0.cancel() }
+            tasks.first { $0.taskIdentifier == taskIdentifier }?.cancel()
         }
     }
 
