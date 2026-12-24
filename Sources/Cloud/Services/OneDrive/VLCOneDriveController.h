@@ -14,7 +14,7 @@
 
 #define VLCOneDriveControllerSessionUpdated @"VLCOneDriveControllerSessionUpdated"
 
-@class ODItem;
+@class VLCOneDriveItem;
 
 /// The media found in a OneDrive folder and all of its subfolders.
 @interface VLCOneDriveFolderScan : NSObject
@@ -28,21 +28,19 @@
 
 @interface VLCOneDriveController : VLCCloudStorageController
 
-@property (readonly) BOOL activeSession;
-@property (nonatomic, readwrite) ODItem *currentItem;
-@property (nonatomic, readwrite) ODItem *parentItem;
-@property (nonatomic, readonly) NSString *rootItemID;
+/// nil for the root folder
+@property (nonatomic, readonly) VLCOneDriveItem *currentFolder;
 @property (nonatomic) UIViewController *presentingViewController;
 
 + (VLCOneDriveController *)sharedInstance;
 
 - (void)loginWithViewController:(UIViewController*)presentingViewController;
 
-- (void)startDownloadingODItem:(ODItem *)item;
+- (void)startDownloadingODItem:(VLCOneDriveItem *)item;
 
 /// Looks for media in the folder and all of its subfolders. The completion handler is called on
 /// the main thread, unless the returned progress was cancelled before.
-- (NSProgress *)scanFolder:(ODItem *)folder
+- (NSProgress *)scanFolder:(VLCOneDriveItem *)folder
          completionHandler:(void (^)(VLCOneDriveFolderScan *scan, NSError *error))completionHandler;
 /// Downloads the new files of the scan, recreating the OneDrive folder structure on the device.
 - (void)downloadFilesOfScan:(VLCOneDriveFolderScan *)scan;
@@ -51,8 +49,9 @@
 
 - (NSString *)configureSubtitleWithFileName:(NSString *)fileName folderItems:(NSArray *)folderItems;
 
-- (void)loadODItems;
-- (void)loadODParentItem;
-- (void)loadODItemsWithCompletionHandler:(void (^)(void))completionHandler;
+/// Opens the folder and loads its items.
+- (void)openFolder:(VLCOneDriveItem *)folder;
+/// Goes back to the parent folder and loads its items. Returns NO for the root folder.
+- (BOOL)leaveFolder;
 
 @end

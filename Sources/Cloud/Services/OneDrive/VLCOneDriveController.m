@@ -14,23 +14,22 @@
 #import "VLCOneDriveConstants.h"
 #import "NSString+SupportedMedia.h"
 #import "UIApplication+VLCTopViewController.h"
-#import <OneDriveSDK.h>
 #import "VLCActivityManager.h"
 #import "VLC-Swift.h"
 
 /// A OneDrive item along with the local folder it belongs to. For a folder, that is its own local folder.
 @interface VLCOneDriveDownload : NSObject
 
-@property (nonatomic, readonly) ODItem *item;
+@property (nonatomic, readonly) VLCOneDriveItem *item;
 @property (nonatomic, readonly) NSString *directoryPath;
 
-- (instancetype)initWithItem:(ODItem *)item directoryPath:(NSString *)directoryPath;
+- (instancetype)initWithItem:(VLCOneDriveItem *)item directoryPath:(NSString *)directoryPath;
 
 @end
 
 @implementation VLCOneDriveDownload
 
-- (instancetype)initWithItem:(ODItem *)item directoryPath:(NSString *)directoryPath
+- (instancetype)initWithItem:(VLCOneDriveItem *)item directoryPath:(NSString *)directoryPath
 {
     self = [super init];
     if (self) {
@@ -91,8 +90,11 @@
     NSTimeInterval _startDL;
     NSTimeInterval _lastStatsUpdate;
 
-    ODClient *_oneDriveClient;
-    NSMutableArray *_currentItems;
+    VLCOneDriveClient *_client;
+    NSArray<VLCOneDriveItem *> *_currentItems;
+    // The folders leading to the current one, without the root folder
+    NSMutableArray<VLCOneDriveItem *> *_folderStack;
+    NSUInteger _listingIdentifier;
 }
 
 @end
@@ -118,7 +120,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     self = [super init];
 
     if (self) {
-        _oneDriveClient = [ODClient loadCurrentClient];
+        _client = [[VLCOneDriveClient alloc] initWithClientID:kVLCOneDriveClientID];
         [self setupSession];
     }
     return self;
@@ -126,76 +128,47 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 - (void)setupSession
 {
-    _parentItem = nil;
-    _currentItem  = nil;
-    _rootItemID = nil;
-    _currentItems = [[NSMutableArray alloc] init];
+    _folderStack = [[NSMutableArray alloc] init];
+    _currentItems = @[];
+    // Ignore the listing in progress, if any
+    _listingIdentifier++;
 }
 
 #pragma mark - authentication
-
-- (BOOL)activeSession
-{
-    return _oneDriveClient != nil;
-}
 
 - (void)loginWithViewController:(UIViewController *)presentingViewController
 {
     _presentingViewController = presentingViewController;
 
-    [[UINavigationBar appearance] setPrefersLargeTitles:NO];
-
-    [ODClient authenticatedClientWithCompletion:^(ODClient *client, NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [VLCAppearanceManager setupAppearanceWithTheme:PresentationTheme.current];
-        });
+    [_client signInWithAnchor:presentingViewController.view.window completionHandler:^(NSError *error) {
         if (error) {
             [self authFailed:error];
             return;
         }
-        self->_oneDriveClient = client;
-        [self authSuccess];
-
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (self.delegate) {
-                if ([self.delegate respondsToSelector:@selector(sessionWasUpdated)])
-                    [self.delegate performSelector:@selector(sessionWasUpdated)];
-            }
-        });
+        APLog(@"VLCOneDriveController: Authentication complete.");
+        [self setupSession];
+        [self sessionWasUpdated];
     }];
 }
 
 - (void)logout
 {
     [_pendingDownloads removeAllObjects];
-    [_oneDriveClient signOutWithCompletion:^(NSError *error) {
-        NSUbiquitousKeyValueStore *ubiquitousStore = [NSUbiquitousKeyValueStore defaultStore];
-        [ubiquitousStore removeObjectForKey:kVLCStoreOneDriveCredentials];
-        [ubiquitousStore synchronize];
-        self->_oneDriveClient = nil;
-        self->_currentItem  = nil;
-        self->_currentItems = nil;
-        self->_rootItemID = nil;
-        self->_parentItem = nil;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (self.delegate) {
-                [self.delegate performSelector:@selector(mediaListUpdated)];
-            }
-            if (self->_presentingViewController) {
-                [self->_presentingViewController.navigationController popViewControllerAnimated:YES];
-            }
-        });
-    }];
+    [_client signOut];
+    [self setupSession];
+    [self.delegate mediaListUpdated];
+    [self sessionWasUpdated];
+    [_presentingViewController.navigationController popViewControllerAnimated:YES];
 }
 
 - (NSArray *)currentListFiles
 {
-    return [_currentItems copy];
+    return _currentItems;
 }
 
 - (BOOL)isAuthorized
 {
-    return _oneDriveClient != nil;
+    return _client.isSignedIn;
 }
 
 - (void)sessionWasUpdated
@@ -207,189 +180,82 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     [[NSNotificationCenter defaultCenter] postNotificationName:VLCOneDriveControllerSessionUpdated object:self];
 }
 
-- (void)authSuccess
-{
-    APLog(@"VLCOneDriveController: Authentication complete.");
-
-    [self setupSession];
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self sessionWasUpdated];
-    });
-}
-
 - (void)authFailed:(NSError *)error
 {
-    APLog(@"VLCOneDriveController: Authentication failure.");
+    APLog(@"VLCOneDriveController: Authentication failure (%@)", error.localizedDescription);
 
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self sessionWasUpdated];
+    [self sessionWasUpdated];
 
-        if (error.isAuthCanceledError || !self.presentingViewController) {
-            return;
-        }
+    if ([error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSUserCancelledError)
+        return;
 
-        UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"OneDrive"
-                                                                                 message:NSLocalizedString(@"LOCAL_SERVER_CONNECTION_FAILED_TITLE", nil)
-                                                                          preferredStyle:UIAlertControllerStyleAlert];
-        [alertController addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"BUTTON_OK", nil)
-                                                            style:UIAlertActionStyleCancel
-                                                          handler:nil]];
-        [self.presentingViewController presentViewController:alertController animated:YES completion:nil];
-    });
+    [self showError:error withTitle:NSLocalizedString(@"LOCAL_SERVER_CONNECTION_FAILED_TITLE", nil)];
+}
+
+- (void)showError:(NSError *)error withTitle:(NSString *)title
+{
+    UIAlertController *alertController = [UIAlertController alertControllerWithTitle:title
+                                                                             message:error.localizedDescription
+                                                                      preferredStyle:UIAlertControllerStyleAlert];
+    [alertController addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"BUTTON_OK", nil)
+                                                        style:UIAlertActionStyleCancel
+                                                      handler:nil]];
+    [_presentingViewController presentViewController:alertController animated:YES completion:nil];
 }
 
 #pragma mark - listing
 
+- (VLCOneDriveItem *)currentFolder
+{
+    return _folderStack.lastObject;
+}
+
+- (void)openFolder:(VLCOneDriveItem *)folder
+{
+    [_folderStack addObject:folder];
+    [self loadItems];
+}
+
+- (BOOL)leaveFolder
+{
+    if (_folderStack.count == 0)
+        return NO;
+
+    [_folderStack removeLastObject];
+    [self loadItems];
+    return YES;
+}
+
 - (void)requestDirectoryListingAtPath:(NSString *)path
 {
-    [self loadODItems];
+    [self loadItems];
 }
 
-- (void)prepareODItems:(NSArray<ODItem *> *)items
+- (void)loadItems
 {
-    for (ODItem *item in items) {
-        if (!_rootItemID) {
-            _rootItemID = item.parentReference.id;
-        }
+    NSUInteger listingIdentifier = ++_listingIdentifier;
+    _currentItems = @[];
 
-        if (![_currentItems containsObject:item.id] && ([item.name isSupportedFormat] || item.folder)) {
-            [_currentItems addObject:item];
-        }
-    }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.delegate) {
-            [self.delegate performSelector:@selector(mediaListUpdated)];
-        }
-    });
+    [_client loadChildrenOfItemWithID:self.currentFolder.itemID completionHandler:^(NSArray<VLCOneDriveItem *> *items, NSError *error) {
+        // Another folder was opened in the meantime
+        if (listingIdentifier != self->_listingIdentifier)
+            return;
 
-}
+        NSMutableArray<VLCOneDriveItem *> *supportedItems = [[NSMutableArray alloc] init];
+        for (VLCOneDriveItem *item in items) {
+            if (item.isFolder || [item.name isSupportedFormat])
+                [supportedItems addObject:item];
+        }
+        self->_currentItems = supportedItems;
+        [self.delegate mediaListUpdated];
 
-- (void)loadODItemsContinueWithRequest:(ODChildrenCollectionRequest *)request
-                                itemID:(NSString *)itemID
-                                result:(NSMutableArray *)result
-                     completionHandler:(void (^)(void))completionHandler
-{
-    __weak typeof(self) weakSelf = self;
-    [request getWithCompletion:^(ODCollection *response,
-                                 ODChildrenCollectionRequest *nextRequest, NSError *error) {
-        if (!error) {
-            [result addObjectsFromArray:response.value];
-            if (nextRequest != NULL) {
-                [weakSelf loadODItemsContinueWithRequest:nextRequest
-                                                  itemID:itemID
-                                                  result:result
-                                       completionHandler:completionHandler];
-            } else {
-                [weakSelf sendMediaListUpdateWithContent:result
-                                       completionHandler:completionHandler];
-            }
-        } else {
-            [weakSelf handleLoadODItemErrorWithError:error itemID:itemID];
+        if (error) {
+            [self showError:error withTitle:NSLocalizedString(@"GDRIVE_ERROR_FETCHING_FILES", nil)];
+            // The login might have expired
+            if (!self.isAuthorized)
+                [self sessionWasUpdated];
         }
     }];
-}
-
-- (void)loadODItemsWithCompletionHandler:(void (^)(void))completionHandler
-{
-    NSString *itemID = _currentItem ? _currentItem.id : @"root";
-    ODChildrenCollectionRequest * request = [[[[_oneDriveClient drive] items:itemID] children] request];
-    NSMutableArray<ODItem *> *requestContent = [[NSMutableArray alloc] init];
-
-    // Clear all current
-    [_currentItems removeAllObjects];
-
-    __weak typeof(self) weakSelf = self;
-
-    [request getWithCompletion:^(ODCollection *response, ODChildrenCollectionRequest *nextRequest, NSError *error) {
-        if (!error) {
-            [requestContent addObjectsFromArray:response.value];
-            if (nextRequest != NULL) {
-                [weakSelf loadODItemsContinueWithRequest:nextRequest
-                                                  itemID:itemID
-                                                  result:requestContent
-                                       completionHandler:completionHandler];
-            } else {
-                [weakSelf sendMediaListUpdateWithContent:requestContent
-                                       completionHandler:completionHandler];
-            }
-        } else {
-            [weakSelf handleLoadODItemErrorWithError:error itemID:itemID];
-        }
-    }];
-}
-
-- (void)sendMediaListUpdateWithContent:(NSArray *)content completionHandler:(void (^)(void))completionHandler
-{
-    [self prepareODItems:content];
-    if (completionHandler) {
-        completionHandler();
-    }
-}
-
-- (void)handleLoadODItemErrorWithError:(NSError *)error itemID:(NSString *)itemID
-{
-    __weak typeof(self) weakSelf = self;
-
-    UIAlertController *alertController = [UIAlertController alertControllerWithTitle:[error localizedFailureReason]
-                                                                             message:[error localizedDescription]
-                                                                      preferredStyle:UIAlertControllerStyleAlert];
-
-    UIAlertAction *okAction = [UIAlertAction actionWithTitle:NSLocalizedString(@"BUTTON_OK", nil)
-                                                       style:UIAlertActionStyleCancel
-                                                     handler:^(UIAlertAction *alertAction) {
-                                                         if (weakSelf.presentingViewController && [itemID isEqualToString:@"root"]) {
-                                                             [weakSelf logout];
-                                                         }
-                                                     }];
-
-    [alertController addAction:okAction];
-
-    if (weakSelf.presentingViewController) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [weakSelf.presentingViewController presentViewController:alertController animated:YES completion:nil];
-        });
-    }
-}
-
-- (void)loadODParentItem
-{
-    NSString *parentID = _parentItem.id ? _parentItem.id : @"root";
-
-    ODItemRequest *request = [[[_oneDriveClient drive] items:parentID] request];
-
-    __weak typeof(self) weakSelf = self;
-
-    [request getWithCompletion:^(ODItem *response, NSError *error) {
-        if (!error) {
-            weakSelf.parentItem = response;
-        } else {
-            [weakSelf handleLoadODItemErrorWithError:error itemID:parentID];
-        }
-    }];
-}
-
-- (void)loadODItems
-{
-    [self loadODItemsWithCompletionHandler:nil];
-}
-
-- (void)loadThumbnails:(NSArray<ODItem *> *)items
-{
-    for (ODItem *item in items) {
-        if ([item thumbnails:0]) {
-            [[[[[_oneDriveClient.drive items:item.id] thumbnails:@"0"] small] contentRequest]
-             downloadWithCompletion:^(NSURL *location, NSURLResponse *response, NSError *error) {
-                 if (!error) {
-                 }
-             }];
-        }
-    }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.delegate) {
-            [self.delegate performSelector:@selector(mediaListUpdated)];
-        }
-    });
 }
 
 #pragma - subtitle
@@ -408,10 +274,10 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     NSPredicate *predicate = [NSPredicate predicateWithFormat:@"name contains[c] %@", urlTemp];
     NSArray *results = [folderItems filteredArrayUsingPredicate:predicate];
 
-    for (ODItem *item in results) {
+    for (VLCOneDriveItem *item in results) {
         if ([item.name isSupportedSubtitleFormat]) {
-            [itemSubtitle setObject:item.name forKey:@"filename"];
-            [itemSubtitle setObject:[NSURL URLWithString:item.dictionaryFromItem[@"@content.downloadUrl"]] forKey:@"url"];
+            itemSubtitle[@"filename"] = item.downloadURL ? item.name : nil;
+            itemSubtitle[@"url"] = item.downloadURL;
         }
     }
     return itemSubtitle;
@@ -461,11 +327,11 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     return YES;
 }
 
-- (void)startDownloadingODItem:(ODItem *)item
+- (void)startDownloadingODItem:(VLCOneDriveItem *)item
 {
     if (item == nil)
         return;
-    if (item.folder)
+    if (item.isFolder)
         return;
 
     [self enqueueDownloads:@[[[VLCOneDriveDownload alloc] initWithItem:item directoryPath:[self documentPath]]]];
@@ -501,7 +367,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 #pragma mark - folder download
 
-- (NSProgress *)scanFolder:(ODItem *)folder
+- (NSProgress *)scanFolder:(VLCOneDriveItem *)folder
          completionHandler:(void (^)(VLCOneDriveFolderScan *, NSError *))completionHandler
 {
     NSProgress *progress = [NSProgress progressWithTotalUnitCount:-1];
@@ -517,12 +383,12 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 /// Mirrors the location in OneDrive, so that a folder ends up in the same place on the device
 /// regardless of whether it was downloaded on its own or as a part of its parent folder.
-- (NSString *)localDirectoryPathForFolder:(ODItem *)folder
+- (NSString *)localDirectoryPathForFolder:(VLCOneDriveItem *)folder
 {
     NSString *directoryPath = [self documentPath];
 
     // The path of the parent is percent-encoded and looks like "/drive/root:/Videos/Some%20Show"
-    NSString *parentPath = folder.parentReference.path;
+    NSString *parentPath = folder.parentPath;
     NSRange rootRange = [parentPath rangeOfString:@"root:"];
     if (parentPath && rootRange.location != NSNotFound) {
         NSString *relativePath = [parentPath substringFromIndex:NSMaxRange(rootRange)];
@@ -555,22 +421,21 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     }
     [folders removeObjectAtIndex:0];
 
-    ODChildrenCollectionRequest *request = [[[[_oneDriveClient drive] items:folder.item.id] children] request];
-    [self loadChildrenWithRequest:request
-                         children:[[NSMutableArray alloc] init]
-                         progress:progress
-                completionHandler:^(NSArray<ODItem *> *children, NSError *error) {
+    [_client loadChildrenOfItemWithID:folder.item.itemID completionHandler:^(NSArray<VLCOneDriveItem *> *children, NSError *error) {
+        if (progress.isCancelled)
+            return;
+
         if (error) {
             completionHandler(nil, error);
             return;
         }
 
-        NSArray *sortedChildren = [children sortedArrayUsingComparator:^NSComparisonResult(ODItem *first, ODItem *second) {
+        NSArray *sortedChildren = [children sortedArrayUsingComparator:^NSComparisonResult(VLCOneDriveItem *first, VLCOneDriveItem *second) {
             return [first.name localizedStandardCompare:second.name];
         }];
         NSMutableArray<VLCOneDriveDownload *> *subfolders = [[NSMutableArray alloc] init];
-        for (ODItem *item in sortedChildren) {
-            if (item.folder) {
+        for (VLCOneDriveItem *item in sortedChildren) {
+            if (item.isFolder) {
                 NSString *path = [self pathByAppendingName:item.name toPath:folder.directoryPath];
                 [subfolders addObject:[[VLCOneDriveDownload alloc] initWithItem:item directoryPath:path]];
             } else if ([item.name isSupportedFormat]) {
@@ -584,35 +449,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     }];
 }
 
-- (void)loadChildrenWithRequest:(ODChildrenCollectionRequest *)request
-                       children:(NSMutableArray<ODItem *> *)children
-                       progress:(NSProgress *)progress
-              completionHandler:(void (^)(NSArray<ODItem *> *children, NSError *error))completionHandler
-{
-    [request getWithCompletion:^(ODCollection *response, ODChildrenCollectionRequest *nextRequest, NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (progress.isCancelled)
-                return;
-
-            if (error) {
-                completionHandler(nil, error);
-                return;
-            }
-
-            [children addObjectsFromArray:response.value];
-            if (nextRequest) {
-                [self loadChildrenWithRequest:nextRequest
-                                     children:children
-                                     progress:progress
-                            completionHandler:completionHandler];
-            } else {
-                completionHandler(children, nil);
-            }
-        });
-    }];
-}
-
-- (void)addItem:(ODItem *)item inDirectory:(NSString *)directoryPath toScan:(VLCOneDriveFolderScan *)scan
+- (void)addItem:(VLCOneDriveItem *)item inDirectory:(NSString *)directoryPath toScan:(VLCOneDriveFolderScan *)scan
 {
     if ([self isItemWaitingForDownload:item] || [self isItem:item inDirectory:directoryPath]) {
         scan.numberOfExistingFiles++;
@@ -621,20 +458,20 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     [scan.downloads addObject:[[VLCOneDriveDownload alloc] initWithItem:item directoryPath:directoryPath]];
 }
 
-- (BOOL)isItemWaitingForDownload:(ODItem *)item
+- (BOOL)isItemWaitingForDownload:(VLCOneDriveItem *)item
 {
-    if ([_currentDownload.item.id isEqualToString:item.id])
+    if ([_currentDownload.item.itemID isEqualToString:item.itemID])
         return YES;
 
     for (VLCOneDriveDownload *download in _pendingDownloads) {
-        if ([download.item.id isEqualToString:item.id])
+        if ([download.item.itemID isEqualToString:item.itemID])
             return YES;
     }
     return NO;
 }
 
 /// Also finds a file which was renamed by -createPotentialPathFrom:, as "Movie_1.mkv" for example.
-- (BOOL)isItem:(ODItem *)item inDirectory:(NSString *)directoryPath
+- (BOOL)isItem:(VLCOneDriveItem *)item inDirectory:(NSString *)directoryPath
 {
     NSFileManager *fileManager = [NSFileManager defaultManager];
     NSString *path = [self pathByAppendingName:item.name toPath:directoryPath];
@@ -660,36 +497,34 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 - (void)downloadODItem:(VLCOneDriveDownload *)download
 {
-    ODItem *item = download.item;
+    VLCOneDriveItem *item = download.item;
     [self downloadStarted];
-    ODURLSessionDownloadTask *task = [[[_oneDriveClient.drive items:item.id] contentRequest]
-     downloadWithCompletion:^(NSURL *filePath, NSURLResponse *response, NSError *error) {
-         // The temporary file is gone once this block returns, so it needs to be moved right away
-         NSError *downloadError = error;
-         if (!downloadError) {
-             NSFileManager *fileManager = [NSFileManager defaultManager];
-             NSError *fileError;
-             NSString *newFilePath = [self createPotentialPathFrom:[self pathByAppendingName:item.name
-                                                                                      toPath:download.directoryPath]];
-             if (![fileManager createDirectoryAtPath:download.directoryPath
-                         withIntermediateDirectories:YES
-                                          attributes:nil
-                                               error:&fileError]
-                 || ![fileManager moveItemAtURL:filePath
-                                          toURL:[NSURL fileURLWithPath:newFilePath]
-                                          error:&fileError]) {
-                 downloadError = fileError;
-             }
-         }
-         dispatch_async(dispatch_get_main_queue(), ^{
-             if (downloadError) {
-                 [self downloadFailedWithErrorDescription:downloadError.localizedDescription];
-             }
-             [self downloadEndedWithSuccess:downloadError == nil];
-         });
-     }];
-    task.progress.totalUnitCount = item.size;
-    [self showProgress:task.progress];
+    NSProgress *progress = [_client downloadItem:item completionHandler:^(NSURL *filePath, NSError *error) {
+        // The temporary file is gone once this block returns, so it needs to be moved right away
+        NSError *downloadError = error;
+        if (!downloadError) {
+            NSFileManager *fileManager = [NSFileManager defaultManager];
+            NSError *fileError;
+            NSString *newFilePath = [self createPotentialPathFrom:[self pathByAppendingName:item.name
+                                                                                     toPath:download.directoryPath]];
+            if (![fileManager createDirectoryAtPath:download.directoryPath
+                        withIntermediateDirectories:YES
+                                         attributes:nil
+                                              error:&fileError]
+                || ![fileManager moveItemAtURL:filePath
+                                         toURL:[NSURL fileURLWithPath:newFilePath]
+                                         error:&fileError]) {
+                downloadError = fileError;
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (downloadError) {
+                [self downloadFailedWithErrorDescription:downloadError.localizedDescription];
+            }
+            [self downloadEndedWithSuccess:downloadError == nil];
+        });
+    }];
+    [self showProgress:progress];
 }
 
 - (void)_triggerNextDownload
@@ -802,7 +637,10 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     if (context == ProgressObserverContext) {
         dispatch_async(dispatch_get_main_queue(), ^{
             NSProgress *progress = object;
-            [self progressUpdatedTo:progress.fractionCompleted receivedDataSize:progress.completedUnitCount expectedDownloadSize:progress.totalUnitCount];
+            // The completed unit count only changes once the download is done
+            [self progressUpdatedTo:progress.fractionCompleted
+                   receivedDataSize:progress.fractionCompleted * progress.totalUnitCount
+               expectedDownloadSize:progress.totalUnitCount];
         });
     } else {
         [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];

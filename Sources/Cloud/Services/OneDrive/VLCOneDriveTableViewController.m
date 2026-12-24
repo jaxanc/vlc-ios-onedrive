@@ -19,9 +19,6 @@
 #import "NSString+SupportedMedia.h"
 #import "VLC-Swift.h"
 
-#import <OneDriveSDK/ODItem.h>
-#import <OneDriveSDK/ODItemReference.h>
-
 @interface VLCOneDriveTableViewController () <VLCCloudStorageDelegate>
 {
     VLCOneDriveController *_oneDriveController;
@@ -66,25 +63,13 @@
 
 - (void)goBack
 {
-    NSString *currentItemID = _oneDriveController.currentItem.id;
-
-    if (currentItemID && ![currentItemID isEqualToString:_oneDriveController.rootItemID]) {
-        if (!_oneDriveController.parentItem
-            || [_oneDriveController.rootItemID isEqualToString:_oneDriveController.parentItem.id]) {
-            _oneDriveController.currentItem = nil;
-        } else {
-            _oneDriveController.currentItem = [[ODItem alloc] initWithDictionary:_oneDriveController.parentItem.dictionaryFromItem];
-            _oneDriveController.parentItem.id = _oneDriveController.parentItem.parentReference.id;
-        }
-        self.title = _oneDriveController.currentItem.name;
+    if ([_oneDriveController leaveFolder]) {
+        self.title = _oneDriveController.currentFolder.name;
         [self.activityIndicator startAnimating];
-        [_oneDriveController loadODItems];
-        [_oneDriveController loadODParentItem];
     } else {
         // We're at root, we need to pop the view
         [self.navigationController popViewControllerAnimated:YES];
     }
-    return;
 }
 
 #pragma mark - table view data source
@@ -116,19 +101,16 @@
     if (row >= items.count)
         return;
 
-    ODItem *selectedItem = items[row];
+    VLCOneDriveItem *selectedItem = items[row];
 
-    if (selectedItem.folder) {
+    if (selectedItem.isFolder) {
         [self.activityIndicator startAnimating];
-        _oneDriveController.parentItem = _oneDriveController.currentItem;
-        _oneDriveController.currentItem = selectedItem;
-        [_oneDriveController loadODItems];
+        [_oneDriveController openFolder:selectedItem];
         self.title = selectedItem.name;
     } else {
-        NSString *streamingURLString = selectedItem.dictionaryFromItem[@"@content.downloadUrl"];
-        if (streamingURLString) {
+        NSURL *url = selectedItem.downloadURL;
+        if (url) {
             VLCMediaList *mediaList;
-            NSURL *url = [NSURL URLWithString:streamingURLString];
             NSString *subtitlePath = nil;
             NSInteger positionIndex = 0;
             VLCMedia *mediaToPlay = [VLCMedia mediaWithURL:url];
@@ -169,16 +151,16 @@
     [vpc playMediaList:mediaList firstIndex:startIndex subtitlesFilePath:subtitlesFilePath];
 }
 
-- (VLCMediaList *)createMediaListWithODItem:(ODItem *)item positionIndex:(NSInteger *)index
+- (VLCMediaList *)createMediaListWithODItem:(VLCOneDriveItem *)item positionIndex:(NSInteger *)index
 {
     NSUInteger counter = 0;
     NSArray *folderItems = _oneDriveController.currentListFiles;
     VLCMediaList *mediaList = [[VLCMediaList alloc] init];
-    for (ODItem *tmpItem in folderItems) {
-        if (tmpItem.folder || [tmpItem.name isSupportedSubtitleFormat]) {
+    for (VLCOneDriveItem *tmpItem in folderItems) {
+        if (tmpItem.isFolder || [tmpItem.name isSupportedSubtitleFormat]) {
             continue;
         }
-        NSURL *url = [NSURL URLWithString:tmpItem.dictionaryFromItem[@"@content.downloadUrl"]];
+        NSURL *url = tmpItem.downloadURL;
         if (url) {
             VLCMedia *media = [_oneDriveController setMediaNameMetadata:[VLCMedia mediaWithURL:url]
                                                                withName:tmpItem.name];
@@ -232,9 +214,9 @@
 - (void)triggerDownloadForCell:(VLCCloudStorageTableViewCell *)cell
 {
     NSIndexPath *indexPath = [self.tableView indexPathForCell:cell];
-    ODItem *selectedItem = _oneDriveController.currentListFiles[indexPath.row];
+    VLCOneDriveItem *selectedItem = _oneDriveController.currentListFiles[indexPath.row];
 
-    if (selectedItem.folder) {
+    if (selectedItem.isFolder) {
         [self scanFolder:selectedItem];
         return;
     }
@@ -262,7 +244,7 @@
 
 #pragma mark - folder download
 
-- (void)scanFolder:(ODItem *)folder
+- (void)scanFolder:(VLCOneDriveItem *)folder
 {
     __block NSProgress *progress;
     NSString *message = [NSString stringWithFormat:NSLocalizedString(@"ONEDRIVE_FOLDER_SCANNING", nil), folder.name];
@@ -293,7 +275,7 @@
     }];
 }
 
-- (void)confirmDownloadOfFolder:(ODItem *)folder scan:(VLCOneDriveFolderScan *)scan
+- (void)confirmDownloadOfFolder:(VLCOneDriveItem *)folder scan:(VLCOneDriveFolderScan *)scan
 {
     NSMutableArray<NSString *> *lines = [[NSMutableArray alloc] init];
 

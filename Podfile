@@ -7,8 +7,6 @@ def ios_specific_pods
   pod 'GoogleAPIClientForREST/Drive', '~> 4.2'
   pod 'GoogleSignIn', '~> 9.2'
   pod 'GTMAppAuth', '~> 5.0'
-  pod 'ADAL', :git => 'https://code.videolan.org/fkuehne/azure-activedirectory-library-for-objc.git', :commit => '348e94df'
-  pod 'OneDriveSDK', :git => 'https://code.videolan.org/fkuehne/onedrive-sdk-ios.git', :commit => '810f82da'
   pod 'ObjectiveDropboxOfficial'
   pod 'box-ios-sdk-v2', :git => 'https://github.com/fkuehne/box-ios-sdk-v2.git', :commit => '08161e74' #has a our fixes
 end

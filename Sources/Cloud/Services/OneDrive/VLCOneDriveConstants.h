@@ -11,4 +11,3 @@
  *****************************************************************************/
 
 #define kVLCOneDriveClientID @""
-#define kVLCOneDriveClientSecret @""

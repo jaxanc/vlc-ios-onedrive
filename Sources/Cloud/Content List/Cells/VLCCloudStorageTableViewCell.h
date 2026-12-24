@@ -15,11 +15,10 @@
 #import <BoxSDK/BoxSDK.h>
 #if TARGET_OS_IOS
 #import <GoogleAPIClientForREST/GTLRDrive.h>
-#import <OneDriveSDK/OneDriveSDK.h>
 #endif
 
 @class VLCNetworkImageView;
-@class ODItem;
+@class VLCOneDriveItem;
 @class VLCPCloudCellContentWrapper;
 
 @interface VLCCloudStorageTableViewCell : UITableViewCell
@@ -35,7 +34,7 @@
 
 @property (nonatomic, retain) VLCPCloudCellContentWrapper *pcloudFile;
 @property (nonatomic, retain) DBFILESMetadata *dropboxFile;
-@property (nonatomic, retain) ODItem *oneDriveFile;
+@property (nonatomic, retain) VLCOneDriveItem *oneDriveFile;
 @property (nonatomic, retain) BoxItem *boxFile;
 #if TARGET_OS_IOS
 @property (nonatomic, retain) GTLRDrive_File *driveFile;

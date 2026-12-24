@@ -22,6 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: xcodebuild -version
+      - name: Test the OneDrive client
+        run: |
+          mkdir -p build
+          swiftc Sources/Cloud/Services/OneDrive/*.swift Buildsystem/Testing/OneDrive/main.swift -o build/onedrive
+          build/onedrive
       - name: Install pods
         run: pod install
       - name: Resolve Swift packages
