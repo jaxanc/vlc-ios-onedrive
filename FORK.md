@@ -6,7 +6,7 @@ A personal fork of [VLC for iOS](https://code.videolan.org/videolan/vlc-ios). Ch
 - Only media and subtitles are downloaded; files already on the device are skipped
 - The number of files, their size and any lack of space are shown before downloading
 - Failed downloads are reported, and the screen stays on while downloading
-- The Debug build of `VLC-iOS-no-watch` drops CarPlay, Siri, iCloud, Apple Pay and multicast,
+- The Debug and Release builds of `VLC-iOS-no-watch` drop CarPlay, Siri, iCloud, Apple Pay and multicast,
   which need a paid Apple developer account or Apple's approval
 
 Not included: downloads are suspended while VLC is in the background.
@@ -14,7 +14,7 @@ Not included: downloads are suspended while VLC is in the background.
 ## Building
 
 1. `sudo gem install cocoapods`, then `pod install` in this folder.
-2. In `Buildsystem/SharedConfig.xcconfig`, change `com.example` to a prefix of your own.
+2. In `Buildsystem/SharedConfig.xcconfig`, change `com.jaxanc` if you aren't the owner of this fork.
 3. In `Sources/Cloud/Services/OneDrive/VLCOneDriveConstants.h`, set `kVLCOneDriveClientID` (see below).
 4. Open `VLC.xcworkspace`, select the `VLC-iOS-no-watch` scheme and your iPhone.
 5. Under Signing & Capabilities, select your team for `VLC-iOS-no-watch` and `VLC-ShareExtension`.

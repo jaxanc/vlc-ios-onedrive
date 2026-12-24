@@ -1,0 +1,51 @@
+name: Build
+
+on:
+  push:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild -version
+      - name: Install pods
+        run: pod install
+      - name: Resolve Swift packages
+        run: >
+          xcodebuild -resolvePackageDependencies -workspace VLC.xcworkspace
+          -scheme VLC-iOS-no-watch -clonedSourcePackagesDirPath SourcePackages
+      - name: Build for iPhone, unsigned
+        run: |
+          set -o pipefail
+          xcodebuild archive -workspace VLC.xcworkspace -scheme VLC-iOS-no-watch \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath build/VLC.xcarchive \
+            -clonedSourcePackagesDirPath SourcePackages -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO > build.log 2>&1
+      - name: Show errors
+        if: failure()
+        run: grep -nE "error:|BUILD FAILED|ARCHIVE FAILED|Undefined symbol" -A3 build.log | head -150; tail -40 build.log
+      - name: Show app
+        run: |
+          find build/VLC.xcarchive/Products -maxdepth 5 \( -name '*.app' -o -name '*.appex' \) -exec du -sh {} +
+          plutil -p build/VLC.xcarchive/Products/Applications/*.app/Info.plist | grep -E 'CFBundleIdentifier|CFBundleVersion|ShortVersion'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore

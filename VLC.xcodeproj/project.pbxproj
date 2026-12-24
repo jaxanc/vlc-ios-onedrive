@@ -8761,7 +8761,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = VLC26;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
-				CODE_SIGN_ENTITLEMENTS = Resources/iOS/VLC.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "VLC-iOS-no-watchDebug.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = YES;
