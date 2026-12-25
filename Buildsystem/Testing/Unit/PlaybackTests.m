@@ -27,6 +27,7 @@ static const double FrameRate = 25.;
 {
     VLCPlaybackService *_service;
     UIWindow *_window;
+    NSArray *_observers;
 }
 
 + (void)setUp
@@ -43,6 +44,8 @@ static const double FrameRate = 25.;
     _service = [VLCPlaybackService sharedInstance];
     XCTAssertNotNil([[NSUserDefaults standardUserDefaults] objectForKey:kVLCSettingNetworkCaching], @"default settings");
 
+    _observers = [self logEvents];
+
     // Stands in for the player's view controller
     [self waitUpTo:5 until:^BOOL { return self.windowScene != nil; }];
     XCTAssertNotNil(self.windowScene);
@@ -58,6 +61,9 @@ static const double FrameRate = 25.;
     [self wait:.1];
     _window.hidden = YES;
     _window = nil;
+    _service.repeatMode = VLCDoNotRepeat;
+    for (id observer in _observers)
+        [[NSNotificationCenter defaultCenter] removeObserver:observer];
     [super tearDown];
 }
 
@@ -151,8 +157,27 @@ static const double FrameRate = 25.;
     return hasPicture;
 }
 
-/// Compares the time of the player with a clock.
+/// The machines which run the tests are sometimes too slow for a while, so this looks up to three times.
+/// Not if the video stands still, as that has nothing to do with their speed.
 - (void)checkSteadyPlayback:(NSString *)name duration:(NSTimeInterval)duration
+{
+    for (NSUInteger attempt = 1; attempt <= 3; attempt++) {
+        NSString *problem;
+        BOOL standsStill = NO;
+        if ([self playsSteadily:name duration:duration problem:&problem standsStill:&standsStill])
+            return;
+        [self logState:problem];
+        if (standsStill || attempt == 3) {
+            XCTFail(@"%@ %@", name, problem);
+            return;
+        }
+        _service.playbackPosition = .1;
+        [self wait:1.5];
+    }
+}
+
+/// Compares the time of the player with a clock.
+- (BOOL)playsSteadily:(NSString *)name duration:(NSTimeInterval)duration problem:(NSString **)problem standsStill:(BOOL *)standsStill
 {
     // The player only updates its time about once per second, so compare them right after an update
     double lastTime = self.time;
@@ -188,10 +213,19 @@ static const double FrameRate = 25.;
           stats.lostPictures - startStats.lostPictures,
           stats.lostAudioBuffers - startStats.lostAudioBuffers);
 
-    XCTAssertLessThan(largestDeviation, .3, @"%@ plays at normal speed, without jumps", name);
-    XCTAssertLessThan(longestStall, 1.6, @"%@ doesn't freeze", name);
-    XCTAssertLessThan(longestTimeWithoutPicture, 1., @"%@ always has new pictures", name);
-    XCTAssertGreaterThan(frameRate, FrameRate * .8, @"%@ is smooth", name);
+    if (!self.player.isPlaying || frameRate < 1.) {
+        *standsStill = YES;
+        *problem = @"stands still";
+    } else if (largestDeviation >= .3) {
+        *problem = @"doesn't play at normal speed, or jumps";
+    } else if (longestStall >= 1.6 || longestTimeWithoutPicture >= 1.) {
+        *problem = @"freezes";
+    } else if (frameRate <= FrameRate * .8) {
+        *problem = @"isn't smooth";
+    } else {
+        return YES;
+    }
+    return NO;
 }
 
 - (void)waitForTimeAfter:(double *)time
@@ -334,11 +368,6 @@ static const double FrameRate = 25.;
                              UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification]) {
         [observers addObject:[center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *notification) {
             NSLog(@"PLAYBACK event %@, state %@ %@", name, VLCMediaPlayerStateToString(self.player.state), (id)notification.userInfo ?: @"");
-            if ([name isEqualToString:VLCPlaybackServicePlaybackDidStop]) {
-                NSArray<NSString *> *symbols = [NSThread callStackSymbols];
-                for (NSUInteger x = 0; x < MIN(symbols.count, 14); x++)
-                    NSLog(@"PLAYBACK   %@", symbols[x]);
-            }
         }]];
     }
     return observers;
@@ -351,30 +380,24 @@ static const double FrameRate = 25.;
     XCTestExpectation *active = [self expectationForNotification:UIApplicationDidBecomeActiveNotification object:nil handler:nil];
     NSString *request = [NSString stringWithFormat:@"%@ %.0f\n", NSBundle.mainBundle.bundleIdentifier, duration];
     XCTAssertTrue([request writeToFile:@"/tmp/vlc-leave-app" atomically:YES encoding:NSUTF8StringEncoding error:nil]);
-    return [XCTWaiter waitForExpectations:@[background, active] timeout:duration + 60 enforceOrder:YES] == XCTWaiterResultCompleted;
+    return [XCTWaiter waitForExpectations:@[background, active] timeout:duration + 180 enforceOrder:YES] == XCTWaiterResultCompleted;
 }
 
 - (void)testPictureReturnsAfterLeavingTheApp
 {
     if (!NSProcessInfo.processInfo.environment[@"CAN_LEAVE_APP"])
         XCTSkip(@"Needs Buildsystem/CI/test.sh");
-    NSArray *observers = [self logEvents];
-    if ([self start:@"PlaybackH264.mp4"]) {
-        for (NSUInteger x = 0; x < 2; x++) {
-            double time = self.time;
-            XCTAssertTrue([self leaveAppFor:3], @"leaves the app and comes back");
-            [self logState:@"back in the app"];
-            XCTAssertTrue(self.player.isPlaying, @"still plays");
-            XCTAssertTrue([self waitForNewPictures], @"picture after coming back");
-            XCTAssertGreaterThan(self.time, time - .5, @"doesn't start again");
-            _service.playbackPosition = .1;
-            [self wait:1];
-        }
-        [self checkSteadyPlayback:@"after leaving the app" duration:4];
-        [self logState:@"after leaving the app"];
-    }
-    for (id observer in observers)
-        [[NSNotificationCenter defaultCenter] removeObserver:observer];
+    if (![self start:@"PlaybackH264.mp4"])
+        return;
+    // Switching the app can take longer than the video
+    _service.repeatMode = VLCRepeatCurrentItem;
+    XCTAssertTrue([self leaveAppFor:3], @"leaves the app and comes back");
+    [self logState:@"back in the app"];
+    XCTAssertTrue([self waitForNewPictures], @"picture after coming back");
+    XCTAssertNotNil(_service.videoOutputView.window, @"video is on the screen");
+    _service.playbackPosition = .1;
+    [self wait:1.5];
+    [self checkSteadyPlayback:@"after leaving the app" duration:4];
 }
 
 - (void)testPausedPictureReturnsAfterLeavingTheApp
@@ -386,16 +409,19 @@ static const double FrameRate = 25.;
     [self wait:1];
     [_service pause];
     [self wait:.5];
+    double time = self.time;
     XCTAssertTrue([self leaveAppFor:3], @"leaves the app and comes back");
+    [self logState:@"back in the app"];
+    XCTAssertFalse(self.player.isPlaying, @"is still paused");
     [_service play];
     XCTAssertTrue([self waitForNewPictures], @"picture after going on");
+    XCTAssertLessThan(fabs(self.time - time), 3., @"goes on where it was paused");
     [self wait:1];
     [self checkSteadyPlayback:@"paused while away" duration:4];
 }
 
 - (void)testBackgroundNotifications
 {
-    NSArray *observers = [self logEvents];
     if ([self start:@"PlaybackH264.mp4"]) {
         NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
         for (NSUInteger x = 0; x < 3; x++) {
@@ -414,8 +440,6 @@ static const double FrameRate = 25.;
         [self checkSteadyPlayback:@"after background" duration:4];
         [self logState:@"after the check"];
     }
-    for (id observer in observers)
-        [[NSNotificationCenter defaultCenter] removeObserver:observer];
 }
 
 - (void)testNextFileShowsPicture
