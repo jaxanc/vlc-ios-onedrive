@@ -8,6 +8,7 @@
  *****************************************************************************/
 
 #import <XCTest/XCTest.h>
+#import <VLCKit/VLCKit.h>
 #import "VLCOneDriveController.h"
 #import "VLCOneDriveTableViewController.h"
 #import "VLCCloudStorageTableViewCell.h"
