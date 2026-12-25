@@ -1,5 +1,5 @@
 // Tests the OneDrive login and client against a fake server, without an app or a simulator:
-// swiftc Sources/Cloud/Services/OneDrive/*.swift Buildsystem/Testing/OneDrive/main.swift -o build/onedrive && build/onedrive
+// swiftc Sources/Cloud/Services/OneDrive/*.swift Buildsystem/Testing/OneDrive/*.swift -o build/onedrive && build/onedrive
 
 import Foundation
 
@@ -365,6 +365,7 @@ func runDownloadTests() async throws {
 do {
     try await runTests()
     try await runDownloadTests()
+    try await runFolderTests()
 } catch {
     check(false, "unexpected error: \(error)")
 }

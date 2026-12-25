@@ -14,17 +14,11 @@
 
 #define VLCOneDriveControllerSessionUpdated @"VLCOneDriveControllerSessionUpdated"
 
+/// Posted when files or folders might have to be shown as downloaded, or not anymore.
+#define VLCOneDriveControllerDownloadedItemsUpdated @"VLCOneDriveControllerDownloadedItemsUpdated"
+
 @class VLCOneDriveItem;
-
-/// The media found in a OneDrive folder and all of its subfolders.
-@interface VLCOneDriveFolderScan : NSObject
-
-/// Files which are neither on the device nor waiting to be downloaded.
-@property (nonatomic, readonly) NSUInteger numberOfNewFiles;
-@property (nonatomic, readonly) int64_t sizeOfNewFiles;
-@property (nonatomic, readonly) NSUInteger numberOfExistingFiles;
-
-@end
+@class VLCOneDriveFolderScan;
 
 @interface VLCOneDriveController : VLCCloudStorageController
 
@@ -52,10 +46,16 @@
 /// The free space left on the device once all the waiting downloads are done.
 - (int64_t)availableCapacity;
 
-/// Whether there is a file with the same name and size on the device. Always NO for folders.
+/// Whether the file is on the device. For a folder, whether all the media in it and in its subfolders is.
 - (BOOL)isItemDownloaded:(VLCOneDriveItem *)item;
+/// Checks again which folders of the current folder are downloaded.
+- (void)checkDownloadedFolders;
+/// Prefers the file on the device over streaming it.
+- (NSURL *)playbackURLOfItem:(VLCOneDriveItem *)item;
 /// Removes the file from the device, but not from OneDrive.
 - (BOOL)removeDownloadOfItem:(VLCOneDriveItem *)item error:(NSError **)error;
+/// Removes the downloaded files of the scan from the device, but not from OneDrive.
+- (BOOL)removeDownloadsOfScan:(VLCOneDriveFolderScan *)scan error:(NSError **)error;
 
 - (NSString *)configureSubtitleWithFileName:(NSString *)fileName folderItems:(NSArray *)folderItems;
 

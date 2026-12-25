@@ -241,6 +241,7 @@
 "ONEDRIVE_DOWNLOADED" = "Downloaded";
 "ONEDRIVE_REMOVE_DOWNLOAD" = "Remove download?";
 "ONEDRIVE_REMOVE_DOWNLOAD_LONG" = "\"%1$@\" will be removed from your %2$@. It stays in OneDrive.";
+"ONEDRIVE_REMOVE_FOLDER_LONG" = "\"%1$@\": %2$@ (%3$@) will be removed from your %4$@. They stay in OneDrive.";
 "BUTTON_REMOVE" = "Remove";
 "ONEDRIVE_DOWNLOADS_FAILED" = "Failed downloads: %1$lu. Download the folder again to get only the missing files.\n\n%2$@";
 

@@ -1,0 +1,152 @@
+/*****************************************************************************
+ * OneDriveDownloadTickTests.m
+ * VLC for iOS
+ *****************************************************************************
+ * Copyright (c) 2026 VideoLAN. All rights reserved.
+ *
+ * Refer to the COPYING file of the official project for license.
+ *****************************************************************************/
+
+#import <XCTest/XCTest.h>
+#import "VLCOneDriveController.h"
+#import "VLCOneDriveTableViewController.h"
+#import "VLCCloudStorageTableViewCell.h"
+
+@interface FakeOneDriveItem : NSObject
+@property (nonatomic) BOOL isFolder;
+@property (nonatomic) NSString *name;
+@end
+@implementation FakeOneDriveItem
+@end
+
+@interface FakeOneDriveScan : NSObject
+@property (nonatomic) NSInteger numberOfDownloadedFiles;
+@property (nonatomic) int64_t sizeOfDownloadedFiles;
+@end
+@implementation FakeOneDriveScan
+@end
+
+/// Stands in for VLCOneDriveController.
+@interface FakeOneDriveController : NSObject
+@property (nonatomic) NSArray *currentListFiles;
+@property (nonatomic) BOOL isDownloaded;
+@property (nonatomic) NSMutableArray<NSString *> *calls;
+@property (nonatomic, weak) id delegate;
+@end
+@implementation FakeOneDriveController
+- (BOOL)isItemDownloaded:(id)item { return self.isDownloaded; }
+- (BOOL)removeDownloadOfItem:(FakeOneDriveItem *)item error:(NSError **)error { [self.calls addObject:@"remove file"]; return YES; }
+- (BOOL)removeDownloadsOfScan:(id)scan error:(NSError **)error { [self.calls addObject:@"remove folder"]; return YES; }
+- (void)startDownloadingODItem:(id)item { [self.calls addObject:@"download"]; }
+- (BOOL)isAuthorized { return YES; }
+- (BOOL)canPlayAll { return NO; }
+- (BOOL)supportSorting { return NO; }
+@end
+
+@interface VLCOneDriveTableViewController (Tests)
+- (void)triggerDownloadForCell:(VLCCloudStorageTableViewCell *)cell;
+- (void)confirmRemovalOfFolder:(id)folder scan:(id)scan;
+@end
+
+@interface TestOneDriveTableViewController : VLCOneDriveTableViewController
+@property (nonatomic) UIAlertController *alert;
+@end
+@implementation TestOneDriveTableViewController
+- (void)presentViewController:(UIViewController *)viewController animated:(BOOL)animated completion:(void (^)(void))completion
+{
+    self.alert = (UIAlertController *)viewController;
+}
+@end
+
+@interface OneDriveDownloadTickTests : XCTestCase
+@end
+
+@implementation OneDriveDownloadTickTests
+{
+    FakeOneDriveController *_controller;
+    FakeOneDriveItem *_item;
+    TestOneDriveTableViewController *_viewController;
+    VLCCloudStorageTableViewCell *_cell;
+}
+
+- (void)setUp
+{
+    [super setUp];
+    _item = [[FakeOneDriveItem alloc] init];
+    _item.name = @"Movie.mkv";
+    _controller = [[FakeOneDriveController alloc] init];
+    _controller.currentListFiles = @[_item];
+    _controller.calls = [[NSMutableArray alloc] init];
+    _viewController = [[TestOneDriveTableViewController alloc] init];
+    [_viewController setValue:_controller forKey:@"oneDriveController"];
+    _cell = [VLCCloudStorageTableViewCell cellWithReuseIdentifier:@"OneDriveCell"];
+}
+
+- (void)tap:(UIAlertActionStyle)style
+{
+    for (UIAlertAction *action in _viewController.alert.actions) {
+        if (action.style == style) {
+            void (^handler)(UIAlertAction *) = [action valueForKey:@"handler"];
+            if (handler)
+                handler(action);
+            return;
+        }
+    }
+    XCTFail(@"no such button");
+}
+
+- (void)testTickReplacesTheDownloadButton
+{
+    _cell.isDownloaded = NO;
+    UIImage *download = [_cell.downloadButton imageForState:UIControlStateNormal];
+    NSString *downloadLabel = _cell.downloadButton.accessibilityLabel;
+    XCTAssertNotNil(download);
+
+    _cell.isDownloaded = YES;
+    UIImage *tick = [_cell.downloadButton imageForState:UIControlStateNormal];
+    XCTAssertTrue(tick.isSymbolImage);
+    XCTAssertNotEqualObjects(tick, download);
+    XCTAssertNotEqualObjects(_cell.downloadButton.accessibilityLabel, downloadLabel);
+
+    // Cells are reused
+    _cell.isDownloaded = NO;
+    XCTAssertEqualObjects([_cell.downloadButton imageForState:UIControlStateNormal], download);
+    XCTAssertEqualObjects(_cell.downloadButton.accessibilityLabel, downloadLabel);
+}
+
+- (void)testTickAsksBeforeRemoving
+{
+    _controller.isDownloaded = _cell.isDownloaded = YES;
+    [_viewController triggerDownloadForCell:_cell];
+    XCTAssertTrue([_viewController.alert.message containsString:@"Movie.mkv"]);
+    XCTAssertEqualObjects(_controller.calls, @[], @"nothing happens before the answer");
+    [self tap:UIAlertActionStyleCancel];
+    XCTAssertEqualObjects(_controller.calls, @[], @"cancel keeps the file");
+    [self tap:UIAlertActionStyleDestructive];
+    XCTAssertEqualObjects(_controller.calls, @[@"remove file"]);
+}
+
+- (void)testDownloadButtonStillDownloads
+{
+    _cell.isDownloaded = NO;
+    [_viewController triggerDownloadForCell:_cell];
+    [self tap:UIAlertActionStyleDefault];
+    XCTAssertEqualObjects(_controller.calls, @[@"download"]);
+}
+
+- (void)testFolderTickAsksBeforeRemoving
+{
+    _item.isFolder = YES;
+    _item.name = @"Season 1";
+    FakeOneDriveScan *scan = [[FakeOneDriveScan alloc] init];
+    scan.numberOfDownloadedFiles = 7;
+    [_viewController confirmRemovalOfFolder:_item scan:scan];
+    XCTAssertTrue([_viewController.alert.message containsString:@"Season 1"]);
+    XCTAssertTrue([_viewController.alert.message containsString:@"7"]);
+    [self tap:UIAlertActionStyleCancel];
+    XCTAssertEqualObjects(_controller.calls, @[]);
+    [self tap:UIAlertActionStyleDestructive];
+    XCTAssertEqualObjects(_controller.calls, @[@"remove folder"]);
+}
+
+@end

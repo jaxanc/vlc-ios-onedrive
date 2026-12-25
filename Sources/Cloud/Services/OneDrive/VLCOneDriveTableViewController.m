@@ -42,10 +42,9 @@
     [self.cloudStorageLogo sizeToFit];
     self.cloudStorageLogo.center = self.view.center;
 
-    // Posted for finished downloads and for removed files
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(updateDownloadedItems)
-                                                 name:NSNotification.VLCNewFileAddedNotification
+                                                 name:VLCOneDriveControllerDownloadedItemsUpdated
                                                object:_oneDriveController];
 }
 
@@ -57,6 +56,7 @@
     [self prepareOneDriveControllerIfNeeded];
     // Files might have been deleted in the media library
     [self updateDownloadedItems];
+    [_oneDriveController checkDownloadedFolders];
 }
 
 - (void)updateDownloadedItems
@@ -124,7 +124,7 @@
         [_oneDriveController openFolder:selectedItem];
         self.title = selectedItem.name;
     } else {
-        NSURL *url = selectedItem.downloadURL;
+        NSURL *url = [_oneDriveController playbackURLOfItem:selectedItem];
         if (url) {
             VLCMediaList *mediaList;
             NSString *subtitlePath = nil;
@@ -176,7 +176,7 @@
         if (tmpItem.isFolder || [tmpItem.name isSupportedSubtitleFormat]) {
             continue;
         }
-        NSURL *url = tmpItem.downloadURL;
+        NSURL *url = [_oneDriveController playbackURLOfItem:tmpItem];
         if (url) {
             VLCMedia *media = [_oneDriveController setMediaNameMetadata:[VLCMedia mediaWithURL:url]
                                                                withName:tmpItem.name];
@@ -267,6 +267,25 @@
 {
     NSString *message = [NSString stringWithFormat:NSLocalizedString(@"ONEDRIVE_REMOVE_DOWNLOAD_LONG", nil),
                          item.name, [[UIDevice currentDevice] model]];
+    [self confirmRemovalWithMessage:message handler:^BOOL(NSError **error) {
+        return [self->_oneDriveController removeDownloadOfItem:item error:error];
+    }];
+}
+
+- (void)confirmRemovalOfFolder:(VLCOneDriveItem *)folder scan:(VLCOneDriveFolderScan *)scan
+{
+    NSString *message = [NSString stringWithFormat:NSLocalizedString(@"ONEDRIVE_REMOVE_FOLDER_LONG", nil),
+                         folder.name,
+                         [self stringForNumberOfFiles:scan.numberOfDownloadedFiles],
+                         [self stringForSize:scan.sizeOfDownloadedFiles],
+                         [[UIDevice currentDevice] model]];
+    [self confirmRemovalWithMessage:message handler:^BOOL(NSError **error) {
+        return [self->_oneDriveController removeDownloadsOfScan:scan error:error];
+    }];
+}
+
+- (void)confirmRemovalWithMessage:(NSString *)message handler:(BOOL (^)(NSError **error))handler
+{
     UIAlertController *alertController = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"ONEDRIVE_REMOVE_DOWNLOAD", nil)
                                                                              message:message
                                                                       preferredStyle:UIAlertControllerStyleAlert];
@@ -274,7 +293,7 @@
                                                         style:UIAlertActionStyleDestructive
                                                       handler:^(UIAlertAction *action) {
         NSError *error;
-        if (![self->_oneDriveController removeDownloadOfItem:item error:&error])
+        if (!handler(&error))
             [VLCAlertViewController alertViewManagerWithTitle:NSLocalizedString(@"ERROR", nil)
                                                  errorMessage:error.localizedDescription
                                                viewController:self];
@@ -291,7 +310,8 @@
 {
     __block NSProgress *progress;
     NSString *message = [NSString stringWithFormat:NSLocalizedString(@"ONEDRIVE_FOLDER_SCANNING", nil), folder.name];
-    UIAlertController *scanAlert = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"ONEDRIVE_DOWNLOAD_FOLDER", nil)
+    NSString *title = [_oneDriveController isItemDownloaded:folder] ? NSLocalizedString(@"ONEDRIVE_REMOVE_DOWNLOAD", nil) : NSLocalizedString(@"ONEDRIVE_DOWNLOAD_FOLDER", nil);
+    UIAlertController *scanAlert = [UIAlertController alertControllerWithTitle:title
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
     [scanAlert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"BUTTON_CANCEL", nil)
@@ -310,6 +330,8 @@
             [scanAlert dismissViewControllerAnimated:YES completion:^{
                 if (error) {
                     [self showFolderAlertWithMessage:error.localizedDescription scan:nil];
+                } else if ([self->_oneDriveController isItemDownloaded:folder] && scan.numberOfDownloadedFiles > 0) {
+                    [self confirmRemovalOfFolder:folder scan:scan];
                 } else {
                     [self confirmDownloadOfFolder:folder scan:scan];
                 }

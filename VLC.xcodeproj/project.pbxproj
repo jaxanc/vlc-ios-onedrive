@@ -830,6 +830,8 @@
 		0D21AE013100A1B200C3D4E5 /* OneDriveAuthenticator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D21AE003100A1B200C3D4E5 /* OneDriveAuthenticator.swift */; };
 		0D21AE113100A1B200C3D4E5 /* OneDriveClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D21AE103100A1B200C3D4E5 /* OneDriveClient.swift */; };
 		0D21AE213100A1B200C3D4E5 /* OneDriveDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D21AE203100A1B200C3D4E5 /* OneDriveDownloader.swift */; };
+		0D21AF010000000000000001 /* OneDriveFolderScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D21AF010000000000000002 /* OneDriveFolderScanner.swift */; };
+		0D21AF000000000000000001 /* OneDriveLocalFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D21AF000000000000000002 /* OneDriveLocalFiles.swift */; };
 		7D6D2CEF2A0A6056001604B3 /* VLCOneDriveController.m in Sources */ = {isa = PBXBuildFile; fileRef = 7D6D2CEB2A0A6056001604B3 /* VLCOneDriveController.m */; };
 		7D6DE9A930614E870028EED9 /* MediaLibraryCorruptionReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D6DE9A630614E870028EED9 /* MediaLibraryCorruptionReport.swift */; };
 		7D6DE9AA30614E870028EED9 /* MediaLibraryCorruptionReportPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D6DE9A730614E870028EED9 /* MediaLibraryCorruptionReportPresenter.swift */; };
@@ -1063,6 +1065,8 @@
 		0D21AE023100A1B200C3D4E5 /* OneDriveAuthenticator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D21AE003100A1B200C3D4E5 /* OneDriveAuthenticator.swift */; };
 		0D21AE123100A1B200C3D4E5 /* OneDriveClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D21AE103100A1B200C3D4E5 /* OneDriveClient.swift */; };
 		0D21AE223100A1B200C3D4E5 /* OneDriveDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D21AE203100A1B200C3D4E5 /* OneDriveDownloader.swift */; };
+		0D21AF010000000000000003 /* OneDriveFolderScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D21AF010000000000000002 /* OneDriveFolderScanner.swift */; };
+		0D21AF000000000000000003 /* OneDriveLocalFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D21AF000000000000000002 /* OneDriveLocalFiles.swift */; };
 		7DA514D22EF82B63000C9995 /* VLCOneDriveController.m in Sources */ = {isa = PBXBuildFile; fileRef = 7D6D2CEB2A0A6056001604B3 /* VLCOneDriveController.m */; };
 		7DA514D32EF82B63000C9995 /* VLCSEPA.m in Sources */ = {isa = PBXBuildFile; fileRef = 7D745DD02B88CEBE004B4DCD /* VLCSEPA.m */; };
 		7DA514D42EF82B63000C9995 /* VLCSubtitleItem.m in Sources */ = {isa = PBXBuildFile; fileRef = 7D2DE69A24D5AC0E00E8D84D /* VLCSubtitleItem.m */; };
@@ -1663,6 +1667,11 @@
 		FEEDDA00000000000000B002 /* VLCNetworkServerBrowserVLCMedia+WebDAV.m in Sources */ = {isa = PBXBuildFile; fileRef = FEEDDA00000000000000A003 /* VLCNetworkServerBrowserVLCMedia+WebDAV.m */; };
 		FEEDDA00000000000000B003 /* VLCNetworkServerBrowserVLCMedia+WebDAV.m in Sources */ = {isa = PBXBuildFile; fileRef = FEEDDA00000000000000A003 /* VLCNetworkServerBrowserVLCMedia+WebDAV.m */; };
 		FEEDDA00000000000000B004 /* VLCNetworkServerBrowserVLCMedia+WebDAV.m in Sources */ = {isa = PBXBuildFile; fileRef = FEEDDA00000000000000A003 /* VLCNetworkServerBrowserVLCMedia+WebDAV.m */; };
+		0D21B0000000000000000003 /* PlaybackTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 0D21B0000000000000000002 /* PlaybackTests.m */; };
+		0D21B0000000000000000005 /* OneDriveDownloadTickTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 0D21B0000000000000000004 /* OneDriveDownloadTickTests.m */; };
+		0D21B0000000000000000007 /* PlaybackH264.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 0D21B0000000000000000006 /* PlaybackH264.mp4 */; };
+		0D21B0000000000000000009 /* PlaybackH264.mkv in Resources */ = {isa = PBXBuildFile; fileRef = 0D21B0000000000000000008 /* PlaybackH264.mkv */; };
+		0D21B000000000000000000B /* PlaybackHEVC.mkv in Resources */ = {isa = PBXBuildFile; fileRef = 0D21B000000000000000000A /* PlaybackHEVC.mkv */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2290,6 +2299,8 @@
 		0D21AE003100A1B200C3D4E5 /* OneDriveAuthenticator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OneDriveAuthenticator.swift; sourceTree = "<group>"; };
 		0D21AE103100A1B200C3D4E5 /* OneDriveClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OneDriveClient.swift; sourceTree = "<group>"; };
 		0D21AE203100A1B200C3D4E5 /* OneDriveDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OneDriveDownloader.swift; sourceTree = "<group>"; };
+		0D21AF010000000000000002 /* OneDriveFolderScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OneDriveFolderScanner.swift; sourceTree = "<group>"; };
+		0D21AF000000000000000002 /* OneDriveLocalFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OneDriveLocalFiles.swift; sourceTree = "<group>"; };
 		7D6D2CEB2A0A6056001604B3 /* VLCOneDriveController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = VLCOneDriveController.m; path = Sources/Cloud/Services/OneDrive/VLCOneDriveController.m; sourceTree = SOURCE_ROOT; };
 		7D6D2CEC2A0A6056001604B3 /* VLCOneDriveConstants.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = VLCOneDriveConstants.h; path = Sources/Cloud/Services/OneDrive/VLCOneDriveConstants.h; sourceTree = SOURCE_ROOT; };
 		7D6D2CED2A0A6056001604B3 /* VLCOneDriveController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = VLCOneDriveController.h; path = Sources/Cloud/Services/OneDrive/VLCOneDriveController.h; sourceTree = SOURCE_ROOT; };
@@ -2811,6 +2822,11 @@
 		FEC04E0000000000000000F1 /* PulsingConeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PulsingConeView.swift; sourceTree = "<group>"; };
 		FEEDDA00000000000000A002 /* VLCNetworkServerBrowserVLCMedia+WebDAV.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = "VLCNetworkServerBrowserVLCMedia+WebDAV.h"; sourceTree = "<group>"; };
 		FEEDDA00000000000000A003 /* VLCNetworkServerBrowserVLCMedia+WebDAV.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = "VLCNetworkServerBrowserVLCMedia+WebDAV.m"; sourceTree = "<group>"; };
+		0D21B0000000000000000002 /* PlaybackTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PlaybackTests.m; sourceTree = "<group>"; };
+		0D21B0000000000000000004 /* OneDriveDownloadTickTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = OneDriveDownloadTickTests.m; sourceTree = "<group>"; };
+		0D21B0000000000000000006 /* PlaybackH264.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; name = PlaybackH264.mp4; path = Videos/PlaybackH264.mp4; sourceTree = "<group>"; };
+		0D21B0000000000000000008 /* PlaybackH264.mkv */ = {isa = PBXFileReference; lastKnownFileType = file; name = PlaybackH264.mkv; path = Videos/PlaybackH264.mkv; sourceTree = "<group>"; };
+		0D21B000000000000000000A /* PlaybackHEVC.mkv */ = {isa = PBXFileReference; lastKnownFileType = file; name = PlaybackHEVC.mkv; path = Videos/PlaybackHEVC.mkv; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -3223,6 +3239,11 @@
 				41533C9D2113392F00EC3ABA /* URLHandlerTests.swift */,
 				C7BD85C99AD3F91C426A7412 /* GoogleDriveShortcutTests.m */,
 				B772A1001234567800000002 /* PlaylistExpansionTests.m */,
+				0D21B000000000000000000A /* PlaybackHEVC.mkv */,
+				0D21B0000000000000000008 /* PlaybackH264.mkv */,
+				0D21B0000000000000000006 /* PlaybackH264.mp4 */,
+				0D21B0000000000000000004 /* OneDriveDownloadTickTests.m */,
+				0D21B0000000000000000002 /* PlaybackTests.m */,
 			);
 			name = "Unit Testing";
 			path = Unit;
@@ -3850,6 +3871,8 @@
 				0D21AE003100A1B200C3D4E5 /* OneDriveAuthenticator.swift */,
 				0D21AE103100A1B200C3D4E5 /* OneDriveClient.swift */,
 				0D21AE203100A1B200C3D4E5 /* OneDriveDownloader.swift */,
+				0D21AF010000000000000002 /* OneDriveFolderScanner.swift */,
+				0D21AF000000000000000002 /* OneDriveLocalFiles.swift */,
 				7D6D2CEB2A0A6056001604B3 /* VLCOneDriveController.m */,
 				7D6D2CEA2A0A6056001604B3 /* VLCOneDriveTableViewController.h */,
 				7D6D2CE92A0A6056001604B3 /* VLCOneDriveTableViewController.m */,
@@ -5500,6 +5523,9 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0D21B000000000000000000B /* PlaybackHEVC.mkv in Resources */,
+				0D21B0000000000000000009 /* PlaybackH264.mkv in Resources */,
+				0D21B0000000000000000007 /* PlaybackH264.mp4 in Resources */,
 				448BA84D2D84E1ED008CCDFF /* PreferenceSettingTestsSuccess.plist in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -6018,6 +6044,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0D21B0000000000000000005 /* OneDriveDownloadTickTests.m in Sources */,
+				0D21B0000000000000000003 /* PlaybackTests.m in Sources */,
 				41533C9E2113392F00EC3ABA /* URLHandlerTests.swift in Sources */,
 				D921F2C300E91C4065FADF52 /* GoogleDriveShortcutTests.m in Sources */,
 				B772A1001234567800000001 /* PlaylistExpansionTests.m in Sources */,
@@ -6749,6 +6777,8 @@
 				0D21AE013100A1B200C3D4E5 /* OneDriveAuthenticator.swift in Sources */,
 				0D21AE113100A1B200C3D4E5 /* OneDriveClient.swift in Sources */,
 				0D21AE213100A1B200C3D4E5 /* OneDriveDownloader.swift in Sources */,
+				0D21AF010000000000000001 /* OneDriveFolderScanner.swift in Sources */,
+				0D21AF000000000000000001 /* OneDriveLocalFiles.swift in Sources */,
 				7D6D2CEF2A0A6056001604B3 /* VLCOneDriveController.m in Sources */,
 				7D745DD12B88CEBE004B4DCD /* VLCSEPA.m in Sources */,
 				7D2DE69D24D5AC0E00E8D84D /* VLCSubtitleItem.m in Sources */,
@@ -7127,6 +7157,8 @@
 				0D21AE023100A1B200C3D4E5 /* OneDriveAuthenticator.swift in Sources */,
 				0D21AE123100A1B200C3D4E5 /* OneDriveClient.swift in Sources */,
 				0D21AE223100A1B200C3D4E5 /* OneDriveDownloader.swift in Sources */,
+				0D21AF010000000000000003 /* OneDriveFolderScanner.swift in Sources */,
+				0D21AF000000000000000003 /* OneDriveLocalFiles.swift in Sources */,
 				7DA514D22EF82B63000C9995 /* VLCOneDriveController.m in Sources */,
 				7DD3236730014BF300C9A583 /* UIImage+PaddedImage.m in Sources */,
 				7DA514D32EF82B63000C9995 /* VLCSEPA.m in Sources */,

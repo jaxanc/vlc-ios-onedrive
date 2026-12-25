@@ -18,64 +18,6 @@
 #import "VLCTransferController.h"
 #import "VLC-Swift.h"
 
-/// A OneDrive item along with the local folder it belongs to. For a folder, that is its own local folder.
-@interface VLCOneDriveDownload : NSObject
-
-@property (nonatomic, readonly) VLCOneDriveItem *item;
-@property (nonatomic, readonly) NSString *directoryPath;
-
-- (instancetype)initWithItem:(VLCOneDriveItem *)item directoryPath:(NSString *)directoryPath;
-
-@end
-
-@implementation VLCOneDriveDownload
-
-- (instancetype)initWithItem:(VLCOneDriveItem *)item directoryPath:(NSString *)directoryPath
-{
-    self = [super init];
-    if (self) {
-        _item = item;
-        _directoryPath = [directoryPath copy];
-    }
-    return self;
-}
-
-@end
-
-@interface VLCOneDriveFolderScan ()
-
-@property (nonatomic, readonly) NSMutableArray<VLCOneDriveDownload *> *downloads;
-@property (nonatomic, readwrite) NSUInteger numberOfExistingFiles;
-
-@end
-
-@implementation VLCOneDriveFolderScan
-
-- (instancetype)init
-{
-    self = [super init];
-    if (self) {
-        _downloads = [[NSMutableArray alloc] init];
-    }
-    return self;
-}
-
-- (NSUInteger)numberOfNewFiles
-{
-    return _downloads.count;
-}
-
-- (int64_t)sizeOfNewFiles
-{
-    int64_t size = 0;
-    for (VLCOneDriveDownload *download in _downloads) {
-        size += download.item.size;
-    }
-    return size;
-}
-
-@end
-
 @interface VLCOneDriveController () <VLCOneDriveDownloaderDelegate, VLCExternalDownloadCanceller>
 {
     VLCOneDriveDownloader *_downloader;
@@ -87,6 +29,8 @@
     UIBackgroundTaskIdentifier _backgroundTask;
 
     VLCOneDriveClient *_client;
+    VLCOneDriveLocalFiles *_localFiles;
+    VLCOneDriveFolderScanner *_folderScanner;
     NSArray<VLCOneDriveItem *> *_currentItems;
     // The folders leading to the current one, without the root folder
     NSMutableArray<VLCOneDriveItem *> *_folderStack;
@@ -115,12 +59,12 @@
 
     if (self) {
         _client = [[VLCOneDriveClient alloc] initWithClientID:kVLCOneDriveClientID];
-        [self setupSession];
-
         _transferTokens = [[NSMutableDictionary alloc] init];
         _backgroundTask = UIBackgroundTaskInvalid;
         _downloader = [[VLCOneDriveDownloader alloc] initWithClient:_client documentsPath:[self documentPath]];
         _downloader.delegate = self;
+        [self setupFolderScanner];
+        [self setupSession];
         _downloader.isInBackground = [UIApplication sharedApplication].applicationState == UIApplicationStateBackground;
 
         NSNotificationCenter *notificationCenter = [NSNotificationCenter defaultCenter];
@@ -136,8 +80,26 @@
     return self;
 }
 
+- (void)setupFolderScanner
+{
+    __weak typeof(self) weakSelf = self;
+    VLCOneDriveDownloader *downloader = _downloader;
+    _localFiles = [[VLCOneDriveLocalFiles alloc] initWithDocumentsPath:[self documentPath]];
+    _folderScanner = [[VLCOneDriveFolderScanner alloc] initWithClient:_client
+                                                           localFiles:_localFiles
+                                                          isSupported:^BOOL(NSString *name) {
+        return [name isSupportedFormat];
+    } isQueued:^BOOL(NSString *itemID) {
+        return [downloader containsItemWithID:itemID];
+    }];
+    _folderScanner.changeHandler = ^{
+        [weakSelf postDownloadedItemsUpdate];
+    };
+}
+
 - (void)setupSession
 {
+    [_folderScanner reset];
     _folderStack = [[NSMutableArray alloc] init];
     _currentItems = @[];
     // Ignore the listing in progress, if any
@@ -240,6 +202,7 @@
 
 - (void)requestDirectoryListingAtPath:(NSString *)path
 {
+    [_folderScanner forgetListings];
     [self loadItems];
 }
 
@@ -259,6 +222,7 @@
                 [supportedItems addObject:item];
         }
         self->_currentItems = supportedItems;
+        [self checkDownloadedFolders];
         [self.delegate mediaListUpdated];
 
         if (error) {
@@ -368,166 +332,71 @@
 - (NSProgress *)scanFolder:(VLCOneDriveItem *)folder
          completionHandler:(void (^)(VLCOneDriveFolderScan *, NSError *))completionHandler
 {
-    NSProgress *progress = [NSProgress progressWithTotalUnitCount:-1];
-    VLCOneDriveFolderScan *scan = [[VLCOneDriveFolderScan alloc] init];
-    VLCOneDriveDownload *root = [[VLCOneDriveDownload alloc] initWithItem:folder
-                                                            directoryPath:[self localDirectoryPathForFolder:folder]];
-    [self scanNextFolderOf:[NSMutableArray arrayWithObject:root]
-                      scan:scan
-                  progress:progress
-         completionHandler:completionHandler];
-    return progress;
-}
-
-/// Mirrors the location in OneDrive, so that a folder ends up in the same place on the device
-/// regardless of whether it was downloaded on its own or as a part of its parent folder.
-- (NSString *)localDirectoryPathForFolder:(VLCOneDriveItem *)folder
-{
-    return [self pathByAppendingName:folder.name toPath:[self localParentDirectoryPathOfItem:folder]];
-}
-
-- (NSString *)localParentDirectoryPathOfItem:(VLCOneDriveItem *)item
-{
-    NSString *directoryPath = [self documentPath];
-
-    // The path of the parent is percent-encoded and looks like "/drive/root:/Videos/Some%20Show"
-    NSString *parentPath = item.parentPath;
-    NSRange rootRange = [parentPath rangeOfString:@"root:"];
-    if (parentPath && rootRange.location != NSNotFound) {
-        NSString *relativePath = [parentPath substringFromIndex:NSMaxRange(rootRange)];
-        for (NSString *component in [relativePath componentsSeparatedByString:@"/"]) {
-            directoryPath = [self pathByAppendingName:component.stringByRemovingPercentEncoding ?: component
-                                               toPath:directoryPath];
-        }
-    }
-    return directoryPath;
-}
-
-- (NSString *)pathByAppendingName:(NSString *)name toPath:(NSString *)path
-{
-    // Never leave the documents folder, whatever the server sends
-    name = [name stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
-    if (name.length == 0 || [name isEqualToString:@"."] || [name isEqualToString:@".."])
-        return path;
-    return [path stringByAppendingPathComponent:name];
-}
-
-- (void)scanNextFolderOf:(NSMutableArray<VLCOneDriveDownload *> *)folders
-                    scan:(VLCOneDriveFolderScan *)scan
-                progress:(NSProgress *)progress
-       completionHandler:(void (^)(VLCOneDriveFolderScan *, NSError *))completionHandler
-{
-    VLCOneDriveDownload *folder = folders.firstObject;
-    if (!folder) {
-        completionHandler(scan, nil);
-        return;
-    }
-    [folders removeObjectAtIndex:0];
-
-    [_client loadChildrenOfItemWithID:folder.item.itemID completionHandler:^(NSArray<VLCOneDriveItem *> *children, NSError *error) {
-        if (progress.isCancelled)
-            return;
-
-        if (error) {
-            completionHandler(nil, error);
-            return;
-        }
-
-        NSArray *sortedChildren = [children sortedArrayUsingComparator:^NSComparisonResult(VLCOneDriveItem *first, VLCOneDriveItem *second) {
-            return [first.name localizedStandardCompare:second.name];
-        }];
-        NSMutableArray<VLCOneDriveDownload *> *subfolders = [[NSMutableArray alloc] init];
-        for (VLCOneDriveItem *item in sortedChildren) {
-            if (item.isFolder) {
-                NSString *path = [self pathByAppendingName:item.name toPath:folder.directoryPath];
-                [subfolders addObject:[[VLCOneDriveDownload alloc] initWithItem:item directoryPath:path]];
-            } else if ([item.name isSupportedFormat]) {
-                [self addItem:item inDirectory:folder.directoryPath toScan:scan];
-            }
-        }
-        // Depth first, to download one season after the other
-        [folders insertObjects:subfolders atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, subfolders.count)]];
-
-        [self scanNextFolderOf:folders scan:scan progress:progress completionHandler:completionHandler];
-    }];
-}
-
-- (void)addItem:(VLCOneDriveItem *)item inDirectory:(NSString *)directoryPath toScan:(VLCOneDriveFolderScan *)scan
-{
-    if ([_downloader containsItemWithID:item.itemID] || [self pathsOfItem:item inDirectory:directoryPath].count > 0) {
-        scan.numberOfExistingFiles++;
-        return;
-    }
-    [scan.downloads addObject:[[VLCOneDriveDownload alloc] initWithItem:item directoryPath:directoryPath]];
-}
-
-/// Also finds files which were renamed to not replace another one, as "Movie_1.mkv" for example.
-- (NSArray<NSString *> *)pathsOfItem:(VLCOneDriveItem *)item inDirectory:(NSString *)directoryPath
-{
-    NSMutableArray<NSString *> *paths = [[NSMutableArray alloc] init];
-    NSString *path = [self pathByAppendingName:item.name toPath:directoryPath];
-    NSString *basePath = path.stringByDeletingPathExtension;
-
-    for (NSUInteger x = 1; x <= 10; x++) {
-        NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
-        if ([attributes.fileType isEqualToString:NSFileTypeRegular] && attributes.fileSize == (unsigned long long)item.size)
-            [paths addObject:path];
-        path = [NSString stringWithFormat:@"%@_%lu.%@", basePath, (unsigned long)x, item.name.pathExtension];
-    }
-    return paths;
+    // The known content is enough to remove the files on the device
+    return [_folderScanner scanFolder:folder
+                               reload:![self isItemDownloaded:folder]
+                    completionHandler:completionHandler];
 }
 
 - (void)downloadFilesOfScan:(VLCOneDriveFolderScan *)scan
 {
-    for (VLCOneDriveDownload *download in scan.downloads) {
-        [_downloader addItem:download.item directoryPath:download.directoryPath];
-    }
+    [_folderScanner downloadFilesOfScan:scan withDownloader:_downloader];
 }
 
 #pragma mark - downloaded files
 
-/// A file is in the documents folder if it was downloaded on its own, or else in the same folder as in OneDrive.
-- (NSSet<NSString *> *)localPathsOfItem:(VLCOneDriveItem *)item
-{
-    if (!item || item.isFolder)
-        return [NSSet set];
-
-    NSMutableSet<NSString *> *paths = [[NSMutableSet alloc] init];
-    [paths addObjectsFromArray:[self pathsOfItem:item inDirectory:[self documentPath]]];
-    [paths addObjectsFromArray:[self pathsOfItem:item inDirectory:[self localParentDirectoryPathOfItem:item]]];
-    return paths;
-}
-
 - (BOOL)isItemDownloaded:(VLCOneDriveItem *)item
 {
-    return [self localPathsOfItem:item].count > 0;
+    if (!item)
+        return NO;
+    return item.isFolder ? [_folderScanner isFolderDownloaded:item] : [_localFiles isFileDownloaded:item];
+}
+
+- (NSURL *)playbackURLOfItem:(VLCOneDriveItem *)item
+{
+    return [_localFiles playbackURLOfFile:item];
 }
 
 - (BOOL)removeDownloadOfItem:(VLCOneDriveItem *)item error:(NSError **)error
 {
-    BOOL success = YES;
-    for (NSString *path in [self localPathsOfItem:item]) {
-        if ([[NSFileManager defaultManager] removeItemAtPath:path error:error])
-            [self removeEmptyDirectoriesFrom:path.stringByDeletingLastPathComponent];
-        else
-            success = NO;
-    }
-
-    // The media library looks for missing files as well
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSNotification.VLCNewFileAddedNotification
-                                                        object:self];
+    BOOL success = [_localFiles removeDownloadsOfFile:item error:error];
+    [self downloadedFilesChanged];
     return success;
 }
 
-- (void)removeEmptyDirectoriesFrom:(NSString *)directoryPath
+- (BOOL)removeDownloadsOfScan:(VLCOneDriveFolderScan *)scan error:(NSError **)error
 {
-    NSString *documentPrefix = [[self documentPath] stringByAppendingString:@"/"];
-    // rmdir() fails if the directory isn't empty
-    while ([directoryPath hasPrefix:documentPrefix] && rmdir(directoryPath.fileSystemRepresentation) == 0) {
-        directoryPath = directoryPath.stringByDeletingLastPathComponent;
-    }
+    BOOL success = [_folderScanner removeDownloadsOfScan:scan error:error];
+    [self downloadedFilesChanged];
+    return success;
 }
 
+- (void)checkDownloadedFolders
+{
+    NSMutableArray<VLCOneDriveItem *> *folders = [[NSMutableArray alloc] init];
+    for (VLCOneDriveItem *item in _currentItems) {
+        if (item.isFolder)
+            [folders addObject:item];
+    }
+    [_folderScanner checkFolders:folders];
+}
+
+- (void)downloadedFilesChanged
+{
+    // The media library looks for missing files as well
+    // FIXME: Replace notifications by cleaner observers
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSNotification.VLCNewFileAddedNotification
+                                                        object:self];
+    [self postDownloadedItemsUpdate];
+    [self checkDownloadedFolders];
+}
+
+- (void)postDownloadedItemsUpdate
+{
+    [[NSNotificationCenter defaultCenter] postNotificationName:VLCOneDriveControllerDownloadedItemsUpdated object:self];
+}
+
+#pragma mark - background
 #pragma mark - background
 
 - (void)restoreDownloads
@@ -598,9 +467,7 @@
     [self removeTransferOfItemWithID:itemID];
 
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, NSLocalizedString(@"GDRIVE_DOWNLOAD_SUCCESSFUL", nil));
-    // FIXME: Replace notifications by cleaner observers
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSNotification.VLCNewFileAddedNotification
-                                                        object:self];
+    [self downloadedFilesChanged];
 }
 
 - (void)downloadFailedWithItemID:(NSString *)itemID error:(NSError *)error

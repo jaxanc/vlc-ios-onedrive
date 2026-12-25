@@ -25,7 +25,7 @@ jobs:
       - name: Test the OneDrive client
         run: |
           mkdir -p build
-          swiftc Sources/Cloud/Services/OneDrive/*.swift Buildsystem/Testing/OneDrive/main.swift -o build/onedrive
+          swiftc Sources/Cloud/Services/OneDrive/*.swift Buildsystem/Testing/OneDrive/*.swift -o build/onedrive
           build/onedrive
       - name: Install pods
         run: pod install
@@ -43,4 +43,33 @@ jobs:
         with:
           name: build-log
           path: build/archive.log
+          if-no-files-found: ignore
+
+  # Plays videos and tests the user interface with the app on a simulated iPhone
+  simulator:
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pods
+        run: pod install
+      - name: Build
+        run: Buildsystem/CI/test.sh build-for-testing
+      - name: Test
+        run: Buildsystem/CI/test.sh test-without-building
+      - name: Show results
+        if: always()
+        run: |
+          grep -hE "error:|BUILD FAILED|Undefined symbol" -A3 build/build-for-testing.log | head -80 || true
+          grep -hE "PLAYBACK|Test Case.*(passed|failed)|error:|Executed|Restarting|crash" build/test-without-building.log | cut -c1-400 | head -200 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-logs
+          path: |
+            build/*.log
+            build/Tests.xcresult
           if-no-files-found: ignore
