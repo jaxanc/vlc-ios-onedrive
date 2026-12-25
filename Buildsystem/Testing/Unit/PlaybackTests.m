@@ -45,6 +45,8 @@ static const double FrameRate = 25.;
     XCTAssertNotNil([[NSUserDefaults standardUserDefaults] objectForKey:kVLCSettingNetworkCaching], @"default settings");
 
     _observers = [self logEvents];
+    // The videos are short, and would soon end if they went on where the last test closed them
+    [self setContinuesPlayback:NO];
 
     // Stands in for the player's view controller
     [self waitUpTo:5 until:^BOOL { return self.windowScene != nil; }];
@@ -62,12 +64,19 @@ static const double FrameRate = 25.;
     _window.hidden = YES;
     _window = nil;
     _service.repeatMode = VLCDoNotRepeat;
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kVLCSettingContinuePlayback];
     for (id observer in _observers)
         [[NSNotificationCenter defaultCenter] removeObserver:observer];
     [super tearDown];
 }
 
 #pragma mark - helpers
+
+- (void)setContinuesPlayback:(BOOL)continuesPlayback
+{
+    // Always or never, instead of asking
+    [[NSUserDefaults standardUserDefaults] setInteger:continuesPlayback ? 1 : 2 forKey:kVLCSettingContinuePlayback];
+}
 
 - (UIWindowScene *)windowScene
 {
@@ -455,6 +464,23 @@ static const double FrameRate = 25.;
     XCTAssertTrue([self waitForNewPictures], @"picture of the next file");
     [self wait:1];
     [self checkSteadyPlayback:@"next file" duration:4];
+}
+
+- (void)testContinuesWhereTheVideoWasClosed
+{
+    if (![self start:@"PlaybackH264.mp4"])
+        return;
+    XCTAssertLessThan(self.time, 5., @"starts at the beginning if it shouldn't continue");
+    _service.playbackPosition = .5;
+    [self wait:2.5];
+    [self stop];
+
+    [self setContinuesPlayback:YES];
+    if (![self start:@"PlaybackH264.mp4"])
+        return;
+    XCTAssertTrue([self waitUpTo:3 until:^BOOL { return self.time > 8.; }], @"continues at %.1f s", self.time);
+    [self wait:1];
+    [self checkSteadyPlayback:@"continued" duration:4];
 }
 
 - (void)testPlaysToTheEnd
