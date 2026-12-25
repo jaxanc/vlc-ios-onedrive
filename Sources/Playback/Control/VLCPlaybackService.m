@@ -132,6 +132,8 @@ static const NSInteger kVLCPreampLevelMinimum = -12;
     BOOL _pendingSubtitleSlaveSelection;
     BOOL _needsMediaListSave;
     BOOL _needsInitialPlayback;
+    // Whether the player reported anything for the media of the current session yet
+    BOOL _sessionDidOpen;
 }
 
 #if !TARGET_OS_WATCH
@@ -628,6 +630,7 @@ static const NSInteger kVLCPreampLevelMinimum = -12;
     _mediaPlayer.videoFitMode = VLCVideoFitSmaller;
 
     _playerIsSetup = YES;
+    _sessionDidOpen = NO;
     _consecutivePlaybackFailures = 0;
 
     [_playbackSessionManagementLock unlock];
@@ -1237,6 +1240,7 @@ static const NSInteger kVLCPreampLevelMinimum = -12;
             case VLCMediaPlayerStateOpening: {
                 APLog(@"%s: opening", __func__);
                 self->_needsInitialPlayback = NO;
+                self->_sessionDidOpen = YES;
                 self->_openedMedia = self->_mediaPlayer.media;
                 self->_pendingSubtitleSlaveSelection = NO;
 
@@ -1304,6 +1308,11 @@ static const NSInteger kVLCPreampLevelMinimum = -12;
             } break;
             case VLCMediaPlayerStateStopped: {
                 APLog(@"%s: stopped", __func__);
+                /* the player stops asynchronously, so this can be about the previous session
+                 * and must not end the one which was started in the meantime */
+                if (self->_playerIsSetup && !self->_sessionDidOpen) {
+                    return;
+                }
                 [self->_listPlayer.mediaList lock];
                 NSUInteger listCount = self->_listPlayer.mediaList.count;
                 [self->_listPlayer.mediaList unlock];

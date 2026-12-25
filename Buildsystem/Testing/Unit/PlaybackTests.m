@@ -16,6 +16,10 @@
 @interface PlaybackTests : XCTestCase
 @end
 
+@interface VLCPlaybackService (PlaybackTests)
+- (void)mediaPlayerStateChanged:(VLCMediaPlayerState)currentState;
+@end
+
 static const double FrameRate = 25.;
 
 @implementation PlaybackTests
@@ -149,42 +153,66 @@ static const double FrameRate = 25.;
 /// Compares the time of the player with a clock.
 - (void)checkSteadyPlayback:(NSString *)name duration:(NSTimeInterval)duration
 {
+    // The player only updates its time about once per second, so compare them right after an update
+    double lastTime = self.time;
+    [self waitForTimeAfter:&lastTime];
+    double startTime = lastTime;
+    CFTimeInterval start = CACurrentMediaTime(), lastUpdate = start, lastPicture = start;
     VLCMediaStats startStats = self.player.media.statistics;
-    CFTimeInterval start = CACurrentMediaTime(), lastClock = start;
-    double startTime = self.time, lastTime = startTime;
-    double largestJump = 0, longestStall = 0, stallStart = start;
+    uint64_t displayedPictures = startStats.displayedPictures;
+    double largestDeviation = 0, longestStall = 0, longestTimeWithoutPicture = 0;
 
-    while (lastClock - start < duration) {
-        [self wait:.05];
+    while (CACurrentMediaTime() - start < duration) {
+        [self wait:.01];
         CFTimeInterval clock = CACurrentMediaTime();
         double time = self.time;
-        // How far the player moved away from the clock since the last look at it
-        double jump = (time - lastTime) - (clock - lastClock);
-        largestJump = MAX(largestJump, time < lastTime ? lastTime - time : jump);
-        if (time > lastTime)
-            stallStart = clock;
-        longestStall = MAX(longestStall, clock - stallStart);
-        lastClock = clock;
-        lastTime = time;
+        if (time != lastTime) {
+            largestDeviation = MAX(largestDeviation, fabs((time - startTime) - (clock - start)));
+            lastTime = time;
+            lastUpdate = clock;
+        }
+        if (self.displayedPictures != displayedPictures) {
+            displayedPictures = self.displayedPictures;
+            lastPicture = clock;
+        }
+        longestStall = MAX(longestStall, clock - lastUpdate);
+        longestTimeWithoutPicture = MAX(longestTimeWithoutPicture, clock - lastPicture);
     }
 
     VLCMediaStats stats = self.player.media.statistics;
-    double elapsed = lastClock - start;
-    double speed = (lastTime - startTime) / elapsed;
-    double frameRate = (stats.displayedPictures - startStats.displayedPictures) / elapsed;
-    NSLog(@"PLAYBACK %@: speed %.3f, largest jump %.3f s, longest stall %.3f s, %.1f fps, %llu late, %llu lost, %llu lost audio",
-          name, speed, largestJump, longestStall, frameRate,
+    double frameRate = (stats.displayedPictures - startStats.displayedPictures) / (CACurrentMediaTime() - start);
+    NSLog(@"PLAYBACK %@: at most %.3f s off, %.3f s without time update, %.3f s without picture, %.1f fps, %llu late, %llu lost, %llu lost audio",
+          name, largestDeviation, longestStall, longestTimeWithoutPicture, frameRate,
           stats.latePictures - startStats.latePictures,
           stats.lostPictures - startStats.lostPictures,
           stats.lostAudioBuffers - startStats.lostAudioBuffers);
 
-    XCTAssertEqualWithAccuracy(speed, 1., .05, @"%@ plays at normal speed", name);
-    XCTAssertLessThan(largestJump, .5, @"%@ doesn't jump", name);
-    XCTAssertLessThan(longestStall, .75, @"%@ doesn't freeze", name);
+    XCTAssertLessThan(largestDeviation, .3, @"%@ plays at normal speed, without jumps", name);
+    XCTAssertLessThan(longestStall, 1.6, @"%@ doesn't freeze", name);
+    XCTAssertLessThan(longestTimeWithoutPicture, 1., @"%@ always has new pictures", name);
     XCTAssertGreaterThan(frameRate, FrameRate * .8, @"%@ is smooth", name);
 }
 
+- (void)waitForTimeAfter:(double *)time
+{
+    double previous = *time;
+    [self waitUpTo:3 until:^BOOL { return self.time != previous; }];
+    *time = self.time;
+}
+
 #pragma mark - tests
+
+/// The first video after a launch has to load fonts and decoders, which takes long on a simulator.
+/// Runs before the other tests, which are sorted by name, and only reports how well it went.
+- (void)test0FirstVideoAfterLaunch
+{
+    if (![self start:@"PlaybackH264.mkv"])
+        return;
+    XCTExpectedFailureOptions *options = [XCTExpectedFailureOptions nonStrictOptions];
+    XCTExpectFailureWithOptionsInBlock(@"Slow start of the simulator", options, ^{
+        [self checkSteadyPlayback:@"first video" duration:6];
+    });
+}
 
 - (void)testH264InMP4PlaysSteadily
 {
@@ -223,6 +251,33 @@ static const double FrameRate = 25.;
         if (![self start:name])
             return;
     [self checkSteadyPlayback:@"after switching" duration:4];
+}
+
+/// The player stops asynchronously, and must not take the next video along.
+- (void)testReopeningRightAfterClosing
+{
+    NSArray *names = @[@"PlaybackH264.mp4", @"PlaybackHEVC.mkv", @"PlaybackH264.mkv"];
+    for (NSUInteger x = 0; x < 15; x++) {
+        if (![self start:names[x % names.count]])
+            return;
+        [_service stopPlayback];
+        // From the same moment up to about the time it takes to stop
+        if (x % 5 > 0)
+            [self wait:.05 * (x % 5)];
+    }
+}
+
+- (void)testLateStopOfThePreviousVideo
+{
+    [self play:@[@"PlaybackH264.mp4"]];
+    // Reported before the player got to open the video
+    [_service mediaPlayerStateChanged:VLCMediaPlayerStateStopped];
+    XCTAssertTrue([self waitForNewPictures], @"the new video goes on");
+    XCTAssertTrue(_service.playerIsSetup);
+
+    XCTestExpectation *end = [self expectationForNotification:VLCPlaybackServicePlaybackDidStop object:_service handler:nil];
+    [_service mediaPlayerStateChanged:VLCMediaPlayerStateStopped];
+    [self waitForExpectations:@[end] timeout:5];
 }
 
 - (void)testSeeking
