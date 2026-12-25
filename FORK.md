@@ -9,11 +9,12 @@ A personal fork of [VLC for iOS](https://code.videolan.org/videolan/vlc-ios). Ch
   web browser. It only asks for read access to your files
 - OneDrive downloads continue in the background, survive a restart of the app and show up in Transfers,
   where they can be cancelled
+- Downloaded files, and folders with nothing left to download, show a tick. Tapping it offers to remove
+  them from the device
+- Downloaded files opened from the OneDrive list are played from the device instead of being streamed
 - Failed downloads are reported, and the screen stays on while downloading
 - The Debug and Release builds of `VLC-iOS-no-watch` drop CarPlay, Siri, iCloud, Apple Pay and multicast,
   which need a paid Apple developer account or Apple's approval
-
-Not included: downloads are suspended while VLC is in the background.
 
 ## Building
 
@@ -35,7 +36,19 @@ Not included: downloads are suspended while VLC is in the background.
 
 The client ID is not a secret. No client secret is needed.
 
+## Tests
+
+Every feature comes with tests:
+
+- `Buildsystem/Testing/OneDrive`: login, listing, downloads, folder scan, ticks and removing files. They
+  run without an app or a simulator, see the command in `main.swift`
+- `Buildsystem/Testing/Unit`: playback of the videos in `Videos` and the OneDrive screen, in the app on a
+  simulated iPhone. Run them with `Buildsystem/CI/test.sh build-for-testing` and then
+  `Buildsystem/CI/test.sh test-without-building`, or with the `VLC-iOS-Tests` scheme
+
+The simulator doesn't use the video decoder of an iPhone, so problems with it only show up on a device.
+
 ## GitHub Actions
 
-`Build` runs the OneDrive tests and builds the app on every push. `TestFlight` is started by hand and
+`Build` runs all the tests and builds the app on every push. `TestFlight` is started by hand and
 uploads the app; the secrets it needs are listed in `.github/workflows/testflight.yml`.
