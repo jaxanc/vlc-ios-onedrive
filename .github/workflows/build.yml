@@ -65,7 +65,8 @@ jobs:
         run: |
           grep -hE "error:|BUILD FAILED|Undefined symbol" -A3 build/build-for-testing.log | head -80 || true
           grep -A30 "following build commands failed" build/build-for-testing.log || true
-          grep -hE "PLAYBACK|Test Case.*(passed|failed)|error:|Executed|Restarting|crash" build/test-without-building.log | cut -c1-400 | head -200 || true
+          cat build/leave-app.log || true
+          grep -hE "PLAYBACK|skipped|Test Case.*(passed|failed)|error:|Executed|Restarting|crash" build/test-without-building.log | cut -c1-400 | head -400 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

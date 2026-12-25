@@ -8,6 +8,7 @@
  *****************************************************************************/
 
 #import <XCTest/XCTest.h>
+#import <AVFoundation/AVFoundation.h>
 #import <VLCKit/VLCKit.h>
 #import "VLCPlaybackService.h"
 #import "VLCConstants.h"
@@ -315,27 +316,106 @@ static const double FrameRate = 25.;
     [self checkSteadyPlayback:@"after pausing" duration:4];
 }
 
-- (void)testPictureReturnsAfterBackground
+- (void)logState:(NSString *)name
 {
+    NSLog(@"PLAYBACK %@: state %@, playing %d, set up %d, time %.2f, displayed %llu, application state %ld", name,
+          VLCMediaPlayerStateToString(self.player.state), self.player.isPlaying, _service.playerIsSetup, self.time,
+          self.displayedPictures, (long)UIApplication.sharedApplication.applicationState);
+}
+
+/// Logs what changes the state of the player, until the returned observers are removed.
+- (NSArray *)logEvents
+{
+    NSMutableArray *observers = [[NSMutableArray alloc] init];
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    for (NSString *name in @[VLCMediaPlayerStateChangedNotification, VLCPlaybackServicePlaybackDidStart,
+                             VLCPlaybackServicePlaybackDidPause, VLCPlaybackServicePlaybackDidResume,
+                             VLCPlaybackServicePlaybackDidStop, AVAudioSessionInterruptionNotification,
+                             UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification]) {
+        [observers addObject:[center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *notification) {
+            NSLog(@"PLAYBACK event %@, state %@ %@", name, VLCMediaPlayerStateToString(self.player.state), (id)notification.userInfo ?: @"");
+            if ([name isEqualToString:VLCPlaybackServicePlaybackDidStop]) {
+                NSArray<NSString *> *symbols = [NSThread callStackSymbols];
+                for (NSUInteger x = 0; x < MIN(symbols.count, 14); x++)
+                    NSLog(@"PLAYBACK   %@", symbols[x]);
+            }
+        }]];
+    }
+    return observers;
+}
+
+/// Leaves the app and comes back by means of the script which runs the tests.
+- (BOOL)leaveAppFor:(NSTimeInterval)duration
+{
+    XCTestExpectation *background = [self expectationForNotification:UIApplicationDidEnterBackgroundNotification object:nil handler:nil];
+    XCTestExpectation *active = [self expectationForNotification:UIApplicationDidBecomeActiveNotification object:nil handler:nil];
+    NSString *request = [NSString stringWithFormat:@"%@ %.0f\n", NSBundle.mainBundle.bundleIdentifier, duration];
+    XCTAssertTrue([request writeToFile:@"/tmp/vlc-leave-app" atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    return [XCTWaiter waitForExpectations:@[background, active] timeout:duration + 60 enforceOrder:YES] == XCTWaiterResultCompleted;
+}
+
+- (void)testPictureReturnsAfterLeavingTheApp
+{
+    if (!NSProcessInfo.processInfo.environment[@"CAN_LEAVE_APP"])
+        XCTSkip(@"Needs Buildsystem/CI/test.sh");
+    NSArray *observers = [self logEvents];
+    if ([self start:@"PlaybackH264.mp4"]) {
+        for (NSUInteger x = 0; x < 2; x++) {
+            double time = self.time;
+            XCTAssertTrue([self leaveAppFor:3], @"leaves the app and comes back");
+            [self logState:@"back in the app"];
+            XCTAssertTrue(self.player.isPlaying, @"still plays");
+            XCTAssertTrue([self waitForNewPictures], @"picture after coming back");
+            XCTAssertGreaterThan(self.time, time - .5, @"doesn't start again");
+            _service.playbackPosition = .1;
+            [self wait:1];
+        }
+        [self checkSteadyPlayback:@"after leaving the app" duration:4];
+        [self logState:@"after leaving the app"];
+    }
+    for (id observer in observers)
+        [[NSNotificationCenter defaultCenter] removeObserver:observer];
+}
+
+- (void)testPausedPictureReturnsAfterLeavingTheApp
+{
+    if (!NSProcessInfo.processInfo.environment[@"CAN_LEAVE_APP"])
+        XCTSkip(@"Needs Buildsystem/CI/test.sh");
     if (![self start:@"PlaybackH264.mp4"])
         return;
-    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-    for (NSUInteger x = 0; x < 3; x++) {
-        double time = self.time;
-        [center postNotificationName:UIApplicationWillResignActiveNotification object:UIApplication.sharedApplication];
-        [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:UIApplication.sharedApplication];
-        [self wait:1];
-        [center postNotificationName:UIApplicationWillEnterForegroundNotification object:UIApplication.sharedApplication];
-        [center postNotificationName:UIApplicationDidBecomeActiveNotification object:UIApplication.sharedApplication];
-        [self wait:.5];
-        if (!self.player.isPlaying)
-            [_service play];
-        XCTAssertTrue([self waitForNewPictures], @"picture after coming back");
-        XCTAssertNotNil(_service.videoOutputView.window, @"video is on the screen");
-        XCTAssertGreaterThan(self.time, time - .5, @"doesn't start again");
-    }
     [self wait:1];
-    [self checkSteadyPlayback:@"after background" duration:4];
+    [_service pause];
+    [self wait:.5];
+    XCTAssertTrue([self leaveAppFor:3], @"leaves the app and comes back");
+    [_service play];
+    XCTAssertTrue([self waitForNewPictures], @"picture after going on");
+    [self wait:1];
+    [self checkSteadyPlayback:@"paused while away" duration:4];
+}
+
+- (void)testBackgroundNotifications
+{
+    NSArray *observers = [self logEvents];
+    if ([self start:@"PlaybackH264.mp4"]) {
+        NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+        for (NSUInteger x = 0; x < 3; x++) {
+            [center postNotificationName:UIApplicationWillResignActiveNotification object:UIApplication.sharedApplication];
+            [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:UIApplication.sharedApplication];
+            [self wait:1];
+            [self logState:@"in the background"];
+            [center postNotificationName:UIApplicationWillEnterForegroundNotification object:UIApplication.sharedApplication];
+            [center postNotificationName:UIApplicationDidBecomeActiveNotification object:UIApplication.sharedApplication];
+            [self wait:.5];
+            [self logState:@"in the foreground"];
+            XCTAssertTrue([self waitForNewPictures], @"picture after coming back");
+        }
+        [self wait:1];
+        [self logState:@"before the check"];
+        [self checkSteadyPlayback:@"after background" duration:4];
+        [self logState:@"after the check"];
+    }
+    for (id observer in observers)
+        [[NSNotificationCenter defaultCenter] removeObserver:observer];
 }
 
 - (void)testNextFileShowsPicture
