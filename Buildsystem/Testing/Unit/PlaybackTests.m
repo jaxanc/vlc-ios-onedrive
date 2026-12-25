@@ -10,6 +10,7 @@
 #import <XCTest/XCTest.h>
 #import <VLCKit/VLCKit.h>
 #import "VLCPlaybackService.h"
+#import "VLCConstants.h"
 
 /// Plays local files with the player of the app. The videos last 20 seconds, with 25 frames per second.
 @interface PlaybackTests : XCTestCase
@@ -20,6 +21,14 @@ static const double FrameRate = 25.;
 @implementation PlaybackTests
 {
     VLCPlaybackService *_service;
+    UIWindow *_window;
+}
+
++ (void)setUp
+{
+    [super setUp];
+    // The app launches without its delegate for unit tests, which provides the default settings
+    [NSClassFromString(@"VLCAppDelegate") self];
 }
 
 - (void)setUp
@@ -27,15 +36,36 @@ static const double FrameRate = 25.;
     [super setUp];
     self.continueAfterFailure = YES;
     _service = [VLCPlaybackService sharedInstance];
+    XCTAssertNotNil([[NSUserDefaults standardUserDefaults] objectForKey:kVLCSettingNetworkCaching], @"default settings");
+
+    // Stands in for the player's view controller
+    [self waitUpTo:5 until:^BOOL { return self.windowScene != nil; }];
+    XCTAssertNotNil(self.windowScene);
+    _window = [[UIWindow alloc] initWithWindowScene:self.windowScene];
+    _window.rootViewController = [[UIViewController alloc] init];
+    [_window makeKeyAndVisible];
 }
 
 - (void)tearDown
 {
     [self stop];
+    _service.videoOutputView = nil;
+    [self wait:.1];
+    _window.hidden = YES;
+    _window = nil;
     [super tearDown];
 }
 
 #pragma mark - helpers
+
+- (UIWindowScene *)windowScene
+{
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene isKindOfClass:[UIWindowScene class]])
+            return (UIWindowScene *)scene;
+    }
+    return nil;
+}
 
 - (VLCMediaPlayer *)player
 {
@@ -82,6 +112,7 @@ static const double FrameRate = 25.;
     for (NSString *name in names)
         [media addObject:[self media:name]];
     [_service playMediaList:[[VLCMediaList alloc] initWithArray:media] firstIndex:0 subtitlesFilePath:nil];
+    _service.videoOutputView = _window.rootViewController.view;
 }
 
 - (void)stop
@@ -101,13 +132,18 @@ static const double FrameRate = 25.;
     }];
 }
 
-- (void)start:(NSString *)name
+/// Returns NO if the test can't go on.
+- (BOOL)start:(NSString *)name
 {
     NSDate *start = [NSDate date];
     [self play:@[name]];
-    XCTAssertTrue([self waitForNewPictures], @"%@ shows a picture", name);
-    NSLog(@"PLAYBACK %@: picture after %.2f s", name, -start.timeIntervalSinceNow);
-    XCTAssertTrue([self waitUpTo:3 until:^BOOL { return self->_service.videoOutputView.window != nil; }], @"%@ is on the screen", name);
+    BOOL hasPicture = [self waitForNewPictures];
+    VLCMediaStats stats = self.player.media.statistics;
+    NSLog(@"PLAYBACK %@: %@ after %.2f s, state %@, %llu decoded, %llu displayed, video output %d", name,
+          hasPicture ? @"picture" : @"NO PICTURE", -start.timeIntervalSinceNow, VLCMediaPlayerStateToString(self.player.state),
+          stats.decodedVideo, stats.displayedPictures, self.player.hasVideoOut);
+    XCTAssertTrue(hasPicture, @"%@ shows a picture", name);
+    return hasPicture;
 }
 
 /// Compares the time of the player with a clock.
@@ -152,19 +188,22 @@ static const double FrameRate = 25.;
 
 - (void)testH264InMP4PlaysSteadily
 {
-    [self start:@"PlaybackH264.mp4"];
+    if (![self start:@"PlaybackH264.mp4"])
+        return;
     [self checkSteadyPlayback:@"PlaybackH264.mp4" duration:10];
 }
 
 - (void)testH264InMKVPlaysSteadily
 {
-    [self start:@"PlaybackH264.mkv"];
+    if (![self start:@"PlaybackH264.mkv"])
+        return;
     [self checkSteadyPlayback:@"PlaybackH264.mkv" duration:10];
 }
 
 - (void)testHEVCInMKVPlaysSteadily
 {
-    [self start:@"PlaybackHEVC.mkv"];
+    if (![self start:@"PlaybackHEVC.mkv"])
+        return;
     [self checkSteadyPlayback:@"PlaybackHEVC.mkv" duration:10];
 }
 
@@ -172,7 +211,8 @@ static const double FrameRate = 25.;
 {
     NSArray *names = @[@"PlaybackH264.mp4", @"PlaybackHEVC.mkv", @"PlaybackH264.mkv"];
     for (NSUInteger x = 0; x < 12; x++) {
-        [self start:names[x % names.count]];
+        if (![self start:names[x % names.count]])
+            return;
         [self stop];
     }
 }
@@ -180,13 +220,15 @@ static const double FrameRate = 25.;
 - (void)testPictureShowsWhenSwitchingWithoutStopping
 {
     for (NSString *name in @[@"PlaybackH264.mp4", @"PlaybackHEVC.mkv", @"PlaybackH264.mkv", @"PlaybackH264.mp4"])
-        [self start:name];
+        if (![self start:name])
+            return;
     [self checkSteadyPlayback:@"after switching" duration:4];
 }
 
 - (void)testSeeking
 {
-    [self start:@"PlaybackH264.mkv"];
+    if (![self start:@"PlaybackH264.mkv"])
+        return;
     for (NSNumber *position in @[@.5, @.1, @.7, @.3]) {
         double target = position.doubleValue * 20.;
         _service.playbackPosition = position.floatValue;
@@ -200,7 +242,8 @@ static const double FrameRate = 25.;
 
 - (void)testPauseAndResume
 {
-    [self start:@"PlaybackH264.mp4"];
+    if (![self start:@"PlaybackH264.mp4"])
+        return;
     [self wait:1];
     for (NSUInteger x = 0; x < 3; x++) {
         [_service pause];
@@ -219,7 +262,8 @@ static const double FrameRate = 25.;
 
 - (void)testPictureReturnsAfterBackground
 {
-    [self start:@"PlaybackH264.mp4"];
+    if (![self start:@"PlaybackH264.mp4"])
+        return;
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     for (NSUInteger x = 0; x < 3; x++) {
         double time = self.time;
@@ -242,7 +286,10 @@ static const double FrameRate = 25.;
 - (void)testNextFileShowsPicture
 {
     [self play:@[@"PlaybackH264.mp4", @"PlaybackHEVC.mkv"]];
-    XCTAssertTrue([self waitForNewPictures], @"picture of the first file");
+    BOOL hasPicture = [self waitForNewPictures];
+    XCTAssertTrue(hasPicture, @"picture of the first file");
+    if (!hasPicture)
+        return;
     VLCMedia *first = self.player.media;
     _service.playbackPosition = .9;
     XCTAssertTrue([self waitUpTo:10 until:^BOOL { return self.player.media != nil && ![self.player.media.url isEqual:first.url]; }], @"next file starts");
@@ -253,7 +300,8 @@ static const double FrameRate = 25.;
 
 - (void)testPlaysToTheEnd
 {
-    [self start:@"PlaybackH264.mp4"];
+    if (![self start:@"PlaybackH264.mp4"])
+        return;
     XCTestExpectation *end = [self expectationForNotification:VLCPlaybackServicePlaybackDidStop object:_service handler:nil];
     _service.playbackPosition = .85;
     [self waitForExpectations:@[end] timeout:15];
