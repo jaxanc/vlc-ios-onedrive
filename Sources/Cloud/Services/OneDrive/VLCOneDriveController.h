@@ -52,6 +52,11 @@
 /// The free space left on the device once all the waiting downloads are done.
 - (int64_t)availableCapacity;
 
+/// Whether there is a file with the same name and size on the device. Always NO for folders.
+- (BOOL)isItemDownloaded:(VLCOneDriveItem *)item;
+/// Removes the file from the device, but not from OneDrive.
+- (BOOL)removeDownloadOfItem:(VLCOneDriveItem *)item error:(NSError **)error;
+
 - (NSString *)configureSubtitleWithFileName:(NSString *)fileName folderItems:(NSArray *)folderItems;
 
 /// Opens the folder and loads its items.

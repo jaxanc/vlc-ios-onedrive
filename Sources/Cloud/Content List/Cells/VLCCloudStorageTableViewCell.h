@@ -41,6 +41,8 @@
 #endif
 
 @property (nonatomic, readwrite) BOOL isDownloadable;
+/// Shows a tick instead of the download button.
+@property (nonatomic, readwrite) BOOL isDownloaded;
 @property (nonatomic, readwrite) BOOL isFavourite;
 // We use this property here to determine folders
 @property (nonatomic, readwrite) BOOL isFavourable;

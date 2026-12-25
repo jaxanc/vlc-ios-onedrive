@@ -343,6 +343,20 @@
     self.downloadButton.hidden = !isDownloadable;
 }
 
+- (void)setIsDownloaded:(BOOL)isDownloaded
+{
+    _isDownloaded = isDownloaded;
+
+    UIImage *image = [UIImage imageNamed:@"download"];
+    if (isDownloaded) {
+        UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:22.];
+        image = [UIImage systemImageNamed:@"checkmark.circle.fill" withConfiguration:configuration];
+    }
+    self.downloadButton.tintColor = PresentationTheme.current.colors.orangeUI;
+    [self.downloadButton setImage:image forState:UIControlStateNormal];
+    self.downloadButton.accessibilityLabel = isDownloaded ? NSLocalizedString(@"ONEDRIVE_DOWNLOADED", nil) : NSLocalizedString(@"BUTTON_DOWNLOAD", nil);
+}
+
 - (void)setupShortcutBadgeView
 {
     UIImageView *badge = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrowshape.turn.up.right.fill"]];

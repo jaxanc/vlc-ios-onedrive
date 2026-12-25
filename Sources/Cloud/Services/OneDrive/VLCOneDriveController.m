@@ -383,10 +383,15 @@
 /// regardless of whether it was downloaded on its own or as a part of its parent folder.
 - (NSString *)localDirectoryPathForFolder:(VLCOneDriveItem *)folder
 {
+    return [self pathByAppendingName:folder.name toPath:[self localParentDirectoryPathOfItem:folder]];
+}
+
+- (NSString *)localParentDirectoryPathOfItem:(VLCOneDriveItem *)item
+{
     NSString *directoryPath = [self documentPath];
 
     // The path of the parent is percent-encoded and looks like "/drive/root:/Videos/Some%20Show"
-    NSString *parentPath = folder.parentPath;
+    NSString *parentPath = item.parentPath;
     NSRange rootRange = [parentPath rangeOfString:@"root:"];
     if (parentPath && rootRange.location != NSNotFound) {
         NSString *relativePath = [parentPath substringFromIndex:NSMaxRange(rootRange)];
@@ -395,7 +400,7 @@
                                                toPath:directoryPath];
         }
     }
-    return [self pathByAppendingName:folder.name toPath:directoryPath];
+    return directoryPath;
 }
 
 - (NSString *)pathByAppendingName:(NSString *)name toPath:(NSString *)path
@@ -449,35 +454,77 @@
 
 - (void)addItem:(VLCOneDriveItem *)item inDirectory:(NSString *)directoryPath toScan:(VLCOneDriveFolderScan *)scan
 {
-    if ([_downloader containsItemWithID:item.itemID] || [self isItem:item inDirectory:directoryPath]) {
+    if ([_downloader containsItemWithID:item.itemID] || [self pathsOfItem:item inDirectory:directoryPath].count > 0) {
         scan.numberOfExistingFiles++;
         return;
     }
     [scan.downloads addObject:[[VLCOneDriveDownload alloc] initWithItem:item directoryPath:directoryPath]];
 }
 
-/// Also finds a file which was renamed to not replace another one, as "Movie_1.mkv" for example.
-- (BOOL)isItem:(VLCOneDriveItem *)item inDirectory:(NSString *)directoryPath
+/// Also finds files which were renamed to not replace another one, as "Movie_1.mkv" for example.
+- (NSArray<NSString *> *)pathsOfItem:(VLCOneDriveItem *)item inDirectory:(NSString *)directoryPath
 {
-    NSFileManager *fileManager = [NSFileManager defaultManager];
+    NSMutableArray<NSString *> *paths = [[NSMutableArray alloc] init];
     NSString *path = [self pathByAppendingName:item.name toPath:directoryPath];
     NSString *basePath = path.stringByDeletingPathExtension;
 
-    for (NSUInteger x = 1; x <= 100; x++) {
-        NSDictionary *attributes = [fileManager attributesOfItemAtPath:path error:nil];
-        if (!attributes)
-            return NO;
-        if (attributes.fileSize == (unsigned long long)item.size)
-            return YES;
+    for (NSUInteger x = 1; x <= 10; x++) {
+        NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
+        if ([attributes.fileType isEqualToString:NSFileTypeRegular] && attributes.fileSize == (unsigned long long)item.size)
+            [paths addObject:path];
         path = [NSString stringWithFormat:@"%@_%lu.%@", basePath, (unsigned long)x, item.name.pathExtension];
     }
-    return NO;
+    return paths;
 }
 
 - (void)downloadFilesOfScan:(VLCOneDriveFolderScan *)scan
 {
     for (VLCOneDriveDownload *download in scan.downloads) {
         [_downloader addItem:download.item directoryPath:download.directoryPath];
+    }
+}
+
+#pragma mark - downloaded files
+
+/// A file is in the documents folder if it was downloaded on its own, or else in the same folder as in OneDrive.
+- (NSSet<NSString *> *)localPathsOfItem:(VLCOneDriveItem *)item
+{
+    if (!item || item.isFolder)
+        return [NSSet set];
+
+    NSMutableSet<NSString *> *paths = [[NSMutableSet alloc] init];
+    [paths addObjectsFromArray:[self pathsOfItem:item inDirectory:[self documentPath]]];
+    [paths addObjectsFromArray:[self pathsOfItem:item inDirectory:[self localParentDirectoryPathOfItem:item]]];
+    return paths;
+}
+
+- (BOOL)isItemDownloaded:(VLCOneDriveItem *)item
+{
+    return [self localPathsOfItem:item].count > 0;
+}
+
+- (BOOL)removeDownloadOfItem:(VLCOneDriveItem *)item error:(NSError **)error
+{
+    BOOL success = YES;
+    for (NSString *path in [self localPathsOfItem:item]) {
+        if ([[NSFileManager defaultManager] removeItemAtPath:path error:error])
+            [self removeEmptyDirectoriesFrom:path.stringByDeletingLastPathComponent];
+        else
+            success = NO;
+    }
+
+    // The media library looks for missing files as well
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSNotification.VLCNewFileAddedNotification
+                                                        object:self];
+    return success;
+}
+
+- (void)removeEmptyDirectoriesFrom:(NSString *)directoryPath
+{
+    NSString *documentPrefix = [[self documentPath] stringByAppendingString:@"/"];
+    // rmdir() fails if the directory isn't empty
+    while ([directoryPath hasPrefix:documentPrefix] && rmdir(directoryPath.fileSystemRepresentation) == 0) {
+        directoryPath = directoryPath.stringByDeletingLastPathComponent;
     }
 }
 

@@ -238,6 +238,10 @@
 "ONEDRIVE_FOLDER_NOTHING_TO_DOWNLOAD" = "There is no new media to download in \"%@\".";
 "ONEDRIVE_FOLDER_ALREADY_DOWNLOADED" = "Already downloaded or waiting: %@.";
 "ONEDRIVE_FOLDER_NOT_ENOUGH_SPACE" = "You don't have enough free space left for all of it. Available: %@.";
+"ONEDRIVE_DOWNLOADED" = "Downloaded";
+"ONEDRIVE_REMOVE_DOWNLOAD" = "Remove download?";
+"ONEDRIVE_REMOVE_DOWNLOAD_LONG" = "\"%1$@\" will be removed from your %2$@. It stays in OneDrive.";
+"BUTTON_REMOVE" = "Remove";
 "ONEDRIVE_DOWNLOADS_FAILED" = "Failed downloads: %1$lu. Download the folder again to get only the missing files.\n\n%2$@";
 
 "DISK_FULL" = "Storage Limit Reached";

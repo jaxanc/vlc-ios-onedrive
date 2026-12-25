@@ -41,6 +41,12 @@
 
     [self.cloudStorageLogo sizeToFit];
     self.cloudStorageLogo.center = self.view.center;
+
+    // Posted for finished downloads and for removed files
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(updateDownloadedItems)
+                                                 name:NSNotification.VLCNewFileAddedNotification
+                                               object:_oneDriveController];
 }
 
 - (void)viewWillAppear:(BOOL)animated
@@ -49,6 +55,15 @@
     [self updateViewAfterSessionChange];
     self.authorizationInProgress = NO;
     [self prepareOneDriveControllerIfNeeded];
+    // Files might have been deleted in the media library
+    [self updateDownloadedItems];
+}
+
+- (void)updateDownloadedItems
+{
+    for (VLCCloudStorageTableViewCell *cell in self.tableView.visibleCells) {
+        cell.isDownloaded = [_oneDriveController isItemDownloaded:cell.oneDriveFile];
+    }
 }
 
 - (void)prepareOneDriveControllerIfNeeded
@@ -86,6 +101,7 @@
 
     if (indexPath.row < items.count) {
         cell.oneDriveFile = items[indexPath.row];
+        cell.isDownloaded = [_oneDriveController isItemDownloaded:cell.oneDriveFile];
         cell.delegate = self;
     }
 
@@ -221,6 +237,11 @@
         return;
     }
 
+    if (cell.isDownloaded) {
+        [self confirmRemovalOfItem:selectedItem];
+        return;
+    }
+
     UIAlertController *alertController = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"DROPBOX_DOWNLOAD", nil)
                                                                              message:[NSString stringWithFormat:NSLocalizedString(@"DROPBOX_DL_LONG", nil),
                                                                                       selectedItem.name,
@@ -239,6 +260,28 @@
 
     [alertController addAction:downloadAction];
     [alertController addAction:cancelAction];
+    [self presentViewController:alertController animated:YES completion:nil];
+}
+
+- (void)confirmRemovalOfItem:(VLCOneDriveItem *)item
+{
+    NSString *message = [NSString stringWithFormat:NSLocalizedString(@"ONEDRIVE_REMOVE_DOWNLOAD_LONG", nil),
+                         item.name, [[UIDevice currentDevice] model]];
+    UIAlertController *alertController = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"ONEDRIVE_REMOVE_DOWNLOAD", nil)
+                                                                             message:message
+                                                                      preferredStyle:UIAlertControllerStyleAlert];
+    [alertController addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"BUTTON_REMOVE", nil)
+                                                        style:UIAlertActionStyleDestructive
+                                                      handler:^(UIAlertAction *action) {
+        NSError *error;
+        if (![self->_oneDriveController removeDownloadOfItem:item error:&error])
+            [VLCAlertViewController alertViewManagerWithTitle:NSLocalizedString(@"ERROR", nil)
+                                                 errorMessage:error.localizedDescription
+                                               viewController:self];
+    }]];
+    [alertController addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"BUTTON_CANCEL", nil)
+                                                        style:UIAlertActionStyleCancel
+                                                      handler:nil]];
     [self presentViewController:alertController animated:YES completion:nil];
 }
 
