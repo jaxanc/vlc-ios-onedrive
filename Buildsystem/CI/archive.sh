@@ -32,6 +32,13 @@ expand() {
 }
 
 APP=$(echo "$ARCHIVE"/Products/Applications/*.app)
+# The App Store requires the iOS 27 SDK from April 2027
+SDK=$(/usr/libexec/PlistBuddy -c "Print :DTSDKName" "$APP/Info.plist")
+echo "SDK: $SDK"
+if [ "$(echo "$SDK" | sed -nE 's/^iphoneos([0-9]+).*/\1/p')" -lt 27 ]; then
+    echo "error: built with $SDK instead of the iOS 27 SDK"
+    exit 1
+fi
 expand VLC-iOS-no-watchDebug.entitlements build/app.entitlements "$PREFIX.vlc-ios"
 expand Sources/ShareExtension/VLCShareExtension.entitlements build/share.entitlements "$PREFIX.vlc-ios.shareextension"
 

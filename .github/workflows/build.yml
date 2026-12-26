@@ -14,11 +14,12 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26-intel
+    runs-on: xcode-27
     timeout-minutes: 90
     env:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - run: xcodebuild -version
@@ -47,11 +48,12 @@ jobs:
 
   # Plays videos and tests the user interface with the app on a simulated iPhone
   simulator:
-    runs-on: macos-26-intel
+    runs-on: xcode-27
     timeout-minutes: 120
     env:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - name: Install pods
