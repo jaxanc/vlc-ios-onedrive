@@ -52,4 +52,5 @@ The simulator doesn't use the video decoder of an iPhone, so problems with it on
 
 `Build` runs all the tests and builds the app on every push. `TestFlight` is started by hand and
 uploads the app; the secrets it needs are listed in `.github/workflows/testflight.yml`.
-Both use Xcode 27.2 with the iOS 27 SDK, which GitHub only offers on Apple silicon Macs.
+The app is built with Xcode 27.2 and the iOS 27 SDK, which GitHub only offers on Apple silicon Macs.
+The tests run on iOS 26 and iOS 27.
