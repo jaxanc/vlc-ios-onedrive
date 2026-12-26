@@ -54,3 +54,16 @@ xcodebuild "$ACTION" -workspace VLC.xcworkspace -scheme VLC-iOS-Tests \
     -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
     CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
     COMPILER_INDEX_STORE_ENABLE=NO "$@" > "build/$NAME.log" 2>&1
+
+# The log isn't always complete, so count the tests in the results
+if [ "$ACTION" = test-without-building ]; then
+    xcrun xcresulttool get test-results summary --path "build/$NAME.xcresult" > "build/$NAME-summary.json"
+    python3 - "build/$NAME-summary.json" <<'END'
+import json, sys
+summary = json.load(open(sys.argv[1]))
+counts = {key: summary.get(key, 0) for key in ("totalTestCount", "passedTests", "failedTests", "skippedTests")}
+print("Results:", summary.get("result"), counts)
+if summary.get("result") != "Passed" or counts["passedTests"] == 0 or counts["failedTests"]:
+    sys.exit("error: not all tests passed")
+END
+fi
