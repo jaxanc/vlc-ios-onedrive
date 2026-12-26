@@ -46,10 +46,24 @@ jobs:
           path: build/archive.log
           if-no-files-found: ignore
 
-  # Plays videos and tests the user interface with the app on a simulated iPhone
+  # Plays videos and tests the user interface with the app on a simulated iPhone.
+  # "repeat" runs some of the tests more often, as problems with leaving the app don't show up every time.
   simulator:
+    name: ${{ matrix.name }}
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: simulator
+            options: ''
+          - name: repeat
+            options: >-
+              -test-iterations 5
+              -only-testing:VLC-iOSTests/PlaybackTests/testBackgroundNotifications
+              -only-testing:VLC-iOSTests/PlaybackTests/testPictureReturnsAfterLeavingTheApp
+              -only-testing:VLC-iOSTests/PlaybackTests/testPausedPictureReturnsAfterLeavingTheApp
     env:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
@@ -61,28 +75,20 @@ jobs:
       - name: Build
         run: Buildsystem/CI/test.sh build-for-testing
       - name: Test
-        run: Buildsystem/CI/test.sh test-without-building
-      # Problems with leaving the app don't show up every time
-      - name: Repeat
-        if: always()
-        run: >
-          NAME=repeat Buildsystem/CI/test.sh test-without-building -test-iterations 5
-          -only-testing:VLC-iOSTests/PlaybackTests/testBackgroundNotifications
-          -only-testing:VLC-iOSTests/PlaybackTests/testPictureReturnsAfterLeavingTheApp
-          -only-testing:VLC-iOSTests/PlaybackTests/testPausedPictureReturnsAfterLeavingTheApp
+        timeout-minutes: 30
+        run: Buildsystem/CI/test.sh test-without-building ${{ matrix.options }}
       - name: Show results
         if: always()
         run: |
           grep -hE "error:|BUILD FAILED|Undefined symbol" -A3 build/build-for-testing.log | head -80 || true
           grep -A30 "following build commands failed" build/build-for-testing.log || true
-          for name in test-without-building repeat; do
-            echo "== $name"
-            grep -hE "PLAYBACK|skipped|Test Case.*(passed|failed)|error:|Executed|Restarting|crash" build/$name.log | cut -c1-300 | head -900 || true
-          done
+          grep -hE "PLAYBACK|skipped|Test Case.*(started|passed|failed)|error:|Executed|Restarting|crash|exceeded" build/test-without-building.log | cut -c1-300 | head -900 || true
+          echo "== leaving the app"; tail -20 build/test-without-building-leave-app.log || true
+          echo "== end of the log"; tail -40 build/test-without-building.log | cut -c1-300 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: simulator-logs
+          name: test-results-${{ matrix.name }}
           path: |
             build/*.log
             build/*.xcresult

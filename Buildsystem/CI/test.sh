@@ -38,5 +38,6 @@ xcodebuild "$ACTION" -workspace VLC.xcworkspace -scheme VLC-iOS-Tests \
     -derivedDataPath build/DerivedData -resultBundlePath "build/$NAME.xcresult" \
     -clonedSourcePackagesDirPath SourcePackages -onlyUsePackageVersionsFromResolvedFile \
     -parallel-testing-enabled NO \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
     CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
     COMPILER_INDEX_STORE_ENABLE=NO "$@" > "build/$NAME.log" 2>&1
