@@ -168,11 +168,19 @@
                 [_cell setNeedsLayout];
                 [_cell layoutIfNeeded];
 
-                CGFloat end = CGRectGetMinX(_cell.downloadButton.frame);
+                [_cell.downloadButton layoutIfNeeded];
+                CGRect icon = [_cell.contentView convertRect:_cell.downloadButton.imageView.bounds fromView:_cell.downloadButton.imageView];
+                XCTAssertGreaterThan(icon.size.width, 20.);
+                CGFloat end = CGRectGetMinX(icon) - 5.;
                 for (UILabel *label in labels) {
                     XCTAssertLessThanOrEqual(CGRectGetMaxX(label.frame), end, @"%@ pt wide", width);
                     XCTAssertGreaterThan(label.frame.size.width, 100., @"%@ pt wide", width);
                 }
+                // Little space around the icon, but enough to tap it
+                XCTAssertLessThanOrEqual(CGRectGetMinX(icon) - CGRectGetMaxX(_cell.titleLabel.frame), 9.5, @"%@ pt wide", width);
+                XCTAssertLessThanOrEqual(CGRectGetMaxX(_cell.contentView.bounds) - CGRectGetMaxX(icon), 12.5, @"%@ pt wide", width);
+                XCTAssertGreaterThanOrEqual(CGRectGetMaxX(_cell.contentView.bounds) - CGRectGetMaxX(icon), 5., @"%@ pt wide", width);
+                XCTAssertGreaterThanOrEqual(_cell.downloadButton.frame.size.width, 44.);
                 // Only folders can be favourites
                 if (_cell.isFavourite)
                     end = CGRectGetMinX(_cell.favouriteButton.frame);
