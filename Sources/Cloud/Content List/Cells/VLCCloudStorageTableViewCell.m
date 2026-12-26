@@ -22,6 +22,7 @@
 @interface VLCCloudStorageTableViewCell ()
 {
     UIImageView *_shortcutBadgeView;
+    NSLayoutConstraint *_favouriteButtonConstraint;
 }
 
 - (void)showShortcutBadge:(BOOL)show;
@@ -391,6 +392,13 @@
 - (void)setIsFavourite:(BOOL)isFavourite
 {
     _favouriteButton.hidden = !isFavourite;
+
+    /* the folder's name ends before the heart, too */
+    if (!_favouriteButtonConstraint) {
+        _favouriteButtonConstraint = [_folderTitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_favouriteButton.leadingAnchor];
+    }
+    _favouriteButtonConstraint.active = isFavourite;
+
     if (isFavourite) {
         [_favouriteButton setImage:[UIImage systemImageNamed:@"heart.fill"] forState:UIControlStateNormal];
     }

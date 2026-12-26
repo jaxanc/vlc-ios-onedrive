@@ -150,4 +150,37 @@
     XCTAssertEqualObjects(_controller.calls, @[@"remove folder"]);
 }
 
+- (void)testButtonsDoNotCoverTheText
+{
+    NSString *text = @"A name which is much too long to fit next to the buttons, even on a wide iPhone in landscape, so it has to be shortened";
+    NSArray<UILabel *> *labels = @[_cell.folderTitleLabel, _cell.titleLabel, _cell.subtitleLabel];
+    for (UILabel *label in labels) {
+        label.text = text;
+        label.hidden = NO;
+    }
+
+    for (NSNumber *width in @[@320, @393, @440]) {
+        for (NSNumber *isDownloaded in @[@NO, @YES]) {
+            for (NSNumber *isFavourite in @[@NO, @YES, @NO]) {
+                _cell.isDownloaded = isDownloaded.boolValue;
+                _cell.isFavourite = isFavourite.boolValue;
+                _cell.frame = CGRectMake(0., 0., width.doubleValue, [VLCCloudStorageTableViewCell heightOfCell]);
+                [_cell setNeedsLayout];
+                [_cell layoutIfNeeded];
+
+                CGFloat end = CGRectGetMinX(_cell.downloadButton.frame);
+                for (UILabel *label in labels) {
+                    XCTAssertLessThanOrEqual(CGRectGetMaxX(label.frame), end, @"%@ pt wide", width);
+                    XCTAssertGreaterThan(label.frame.size.width, 100., @"%@ pt wide", width);
+                }
+                // Only folders can be favourites
+                if (_cell.isFavourite)
+                    end = CGRectGetMinX(_cell.favouriteButton.frame);
+                XCTAssertLessThanOrEqual(CGRectGetMaxX(_cell.folderTitleLabel.frame), end, @"%@ pt wide", width);
+                XCTAssertGreaterThan(CGRectGetMaxX(_cell.folderTitleLabel.frame), end - 20., @"uses the available space");
+            }
+        }
+    }
+}
+
 @end
